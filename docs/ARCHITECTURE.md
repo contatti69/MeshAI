@@ -1,0 +1,325 @@
+# Architettura di MeshAI — Parte I (Core LAN)
+
+**Versione**: 0.1.0 · **Snapshot del codice**: 2026-12-04
+
+> Stato: **Parte I (Core LAN) M0–M8 completa lato codice e test**. Esistono
+> librerie di dominio, hub HTTP (`/v1`, `/api`, `/cp`), server del nodo,
+> watchdog, servizi di piattaforma, CLI, script/CI, packaging e una GUI con 9
+> pagine verificata in browser headless. La suite ha **157 test verdi** (101
+> unit, 34 integrazione, 18 sicurezza, 4 e2e). **Mancano**: `scheduler.py`
+> (quote/priorità), tray, TLS, TP/replica e la **verifica su hardware reale**
+> (spike M2, matrice T1–T6). Il repository è in scrittura attiva: qui vale lo
+> snapshot del 2026-12-04.
+> Per ogni componente la tabella indica lo stato reale; «pianificato» significa
+> che il file non esiste.
+
+---
+
+## 1. Vista d'insieme
+
+```text
+┌─────────────────────────────── HUB (una macchina) ───────────────────────────────┐
+│  GUI locale (http://127.0.0.1:8788)   ·   API OpenAI (/v1)   ·   API interna (/api)│
+│  JobManager · Planner · Registry · Pairing · ModelStore · Metrics · Report · DB   │
+│  Engine launcher (llama.cpp con --rpc)   ·   motore mock simulato (fallback)       │
+└─────────┬───────────────────────────────────────────────┬─────────────────────────┘
+          │ control plane (HTTP/JSON + PSK Bearer)         │ data plane (ggml RPC 50052+)
+          ▼                                                ▼
+┌───────────────── NODO A (Windows + NVIDIA) ─────────────────┐
+│  nodo agent: pairing, heartbeat, manifest, prepare, stop      │
+│  rpc-server (llama.cpp) + supervisione processi/porte/limiti  │
+└──────────────────────────────────────────────────────────────┘
+          ▲ (identico per NODO B, C, …)
+```
+
+Invariante: il **control plane non trasporta mai inferenza**; il **data plane
+non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
+
+## 2. Componenti
+
+| Componente | File | Responsabilità | Stato |
+|---|---|---|---|
+| Metadati / protocollo | `__init__.py` | `0.1.0`, `PROTOCOL_VERSION = 1` | presente |
+| Avvio modulo | `__main__.py` | `python -m meshai <comando>` senza install | presente |
+| Errori | `errors.py` | 35 codici `E_*`, it/en, rimedio, `http_status`, `retryable` | presente |
+| Percorsi | `paths.py` | risoluzione per OS, override env, scritture atomiche | presente |
+| Configurazione | `config.py` | schema TOML, default, validazione, backup, reset, migrazione | presente |
+| Schemi dati | `models.py` | pydantic v2: manifest, modello, piano, job, misure, pairing | presente |
+| Persistenza | `db.py` | SQLite v1, 13 tabelle, WAL, migrazioni idempotenti, eventi, retention | presente |
+| Segreti | `secrets.py` | chiave locale `secret.key` + Fernet per le PSK | presente |
+| Pairing | `pairing.py` | codice 8 cifre, PSK, SAS, QR, approvazione, revoca | presente |
+| Control plane (client) | `transport.py` | `NodeClient`, `HubControlClient`, PSK Bearer, retry | presente |
+| Registro nodi | `registry.py` | stato runtime, heartbeat, RTT/throughput, sweep, sovranità | presente |
+| Hardware | `hardware.py` | CPU/GPU/RAM/disco/rete, `build_manifest`, `hardware_score` | presente |
+| GGUF | `gguf.py` | parser dei metadati (mai stimati) | presente |
+| Modelli | `models_store.py`, `downloader.py`, `catalog/models.json` | catalogo, download con ripresa, `sha256`, import, sidecar | presente |
+| Planner | `planner.py` | single/PP, ammissione, motivi, `speed_source` | presente |
+| Job | `jobs.py` | `JobManager`: prepare, running, stop, degrado, riconciliazione | presente |
+| Misure | `metrics.py` | serie con `source`, aggregati, baseline, speedup | presente |
+| Report | `report.py` | JSON, Markdown, CSV | presente |
+| Scoperta | `discovery.py` | mDNS opzionale (spento) | presente |
+| Logging | `logging_setup.py` | JSON lines + redazione | presente |
+| Motori | `engine/base.py`, `mock.py`, `llamacpp.py`, `rpc.py`, `packs.py` | interfacce, motore simulato, launcher, supervisore RPC, pack | presente |
+| Piattaforma | `platform/__init__.py`, `services.py` | spawn, kill dell'albero, bind, browser, IP privato, servizi di sistema | presente |
+| Avvio app | `app.py` | due server uvicorn sullo stesso loop: GUI/API `127.0.0.1:8788` e control plane `:8789`; rifiuta un secondo hub e apre il browser su quello vivo | presente |
+| Servizi hub | `hub.py` | costruzione di DB, registry, `PairingManager`, `ModelStore`, `JobManager`, `MetricsCollector`, watchdog | presente |
+| API HTTP | `api/app.py`, `openai.py`, `internal.py`, `control.py` | `/v1` (models, chat/completions SSE, completions, embeddings, health), `/api` (status, pairing, nodes, models, plan, jobs, bench, metrics, diag, events, reports, settings, logs, system), `/cp` (health, hello, heartbeat, manifest), header di sicurezza e handler `E_*` | presente |
+| Server nodo | `node_agent.py`, `node_main.py` | `/node/health`, `/info`, `/pair`, `/manifest`, `/status`, `/prepare`, `/lease`, `/stop`, `/release`, `/metrics`, `/probe` | presente |
+| Watchdog | `watchdog.py` | heartbeat scaduto, degrado, cleanup | presente |
+| CLI | `cli/main.py` | comandi §10.2; `python -m meshai` via `__main__.py` | presente |
+| GUI | `ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, `ui/i18n/*.json` | interfaccia locale con 9 pagine (Home/pairing, nodi, modelli, chat, job, misure, impostazioni, diagnosi, federazione), i18n it/en, asset locali; verificata in browser headless | presente e verificata |
+| Test | `tests/unit`, `tests/integration`, `tests/security`, `tests/e2e` | 157 test: 101 unit, 34 integrazione, 18 sicurezza, 4 e2e (incluso lo smoke reale) | presenti e verdi |
+| Script | `scripts/smoke_local.py`, `soak.py`, `release_check.py`, `build_all.*` | smoke E2E, soak, controlli di release, build | presenti |
+| Packaging | `packaging/` | PyInstaller hub/node, Inno Setup, portable, Linux (desktop/systemd/AppImage/deb), macOS (plist/DMG) | presente; **nessuna build eseguita** |
+| CI | `.github/workflows/ci.yml`, `e2e.yml`, `release.yml` | matrix 3 OS, E2E notturno, release su tag | definita; **non eseguita su runner** |
+| Ammissione/coda | `scheduler.py` | quote, priorità, preemption | **pianificato** (M9): la sezione `[sharing]` esiste ma non è applicata |
+
+## 3. Porte e bind (fonte unica, spec §4.1)
+
+| Servizio | Porta default | Bind default | Esposizione | Note nel codice |
+|---|---|---|---|---|
+| GUI/API hub (`/`, `/v1`, `/api`) | **8788** | `127.0.0.1` obbligatorio | solo locale, sempre | il validator rifiuta host non loopback |
+| Control plane hub↔nodi | **8789** | `lan` (interfaccia privata) o `loopback` | LAN solo in `lan` | `control_host` accetta `loopback`/`lan`/IP; `0.0.0.0` vietato |
+| HTTP del nodo | **8790** | interfaccia privata del nodo | LAN solo in `lan` | `node_host`, `node_port` |
+| Portale federazione | **8791** | `127.0.0.1` | spento (Parte II) | `federation.enabled = false` |
+| Data plane RPC | **50052–50099** | interfaccia privata | solo `lan` | `rpc_base_port = 50052`, `rpc_port_count = 48` |
+
+Regole applicate: nessun servizio su `0.0.0.0` senza scelta esplicita (il
+validator lo rifiuta con `E_VALIDATION`), GUI mai in LAN, un bind per servizio,
+conflitto di porta → `E_PORT_IN_USE` senza avvio silenzioso su altra porta.
+
+## 4. Flussi
+
+### 4.1 Control plane
+
+Endpoint reali nel client (`transport.py`), con PSK:
+
+| Direzione | Metodo e path | Auth | Uso |
+|---|---|---|---|
+| hub→nodo | `GET /node/health` | nessuna | salute del nodo e probe RTT |
+| hub→nodo | `GET /node/manifest` | Bearer PSK | capability aggiornate |
+| hub→nodo | `POST /node/prepare` | Bearer PSK | shard plan, modello, avvio `rpc-server` |
+| hub→nodo | `POST /node/stop` | Bearer PSK | `{job_id, force}` |
+| hub→nodo | `POST /node/release` | Bearer PSK | libera prenotazioni e porte |
+| hub→nodo | `POST /node/lease` | Bearer PSK | rinnovo TTL |
+| hub→nodo | `GET /node/metrics` | Bearer PSK | misure aggregate |
+| hub→nodo | `GET /node/probe?bytes=` | Bearer PSK | throughput misurato (1 MiB) |
+| nodo→hub | `POST /cp/node/hello` | nessuna (pairing) | codice, manifest, `node_id` |
+| nodo→hub | `POST /cp/node/heartbeat` | Bearer PSK | risorse libere ogni 5 s |
+| nodo→hub | `POST /cp/node/manifest` | Bearer PSK | manifest dopo il pairing |
+
+**Importante**: questi endpoint sono implementati **su entrambi i lati**:
+il server HTTP del nodo (`node_agent.py`) e il router `/cp/*` dell'hub
+(`api/control.py`) esistono e sono in ascolto su 8790 e 8789 quando i processi
+sono avviati. La suite li esercita con client ASGI in-process e con nodi finti;
+lo smoke E2E usa i processi reali. Resta non verificato il comportamento su due
+macchine fisiche e con il data plane `llama.cpp` reale.
+
+### 4.2 Sequenza di un job (`jobs.py`)
+
+1. `create_job(model_id, ctx, params, privacy)` — valida il modello e il `ctx`
+   (rifiuta oltre `meta.ctx_max` con `E_VALIDATION`), calcola il piano con
+   `planner.plan()`, salva job e stage.
+2. `start_job(job_id)` — status `preparing`: alloca le porte RPC dall'intervallo
+   configurato, invia `prepare` ai nodi non locali, crea le prenotazioni
+   (`reservations`, status `held`), avvia la sessione del motore.
+3. `chat(...)` / `complete(...)` — status `running`, streaming dei `Chunk`;
+   le misure vengono registrate con `source`.
+4. `stop_job(job_id, force)` — status `stopping` → `stopped`: chiusura dei
+   processi, `release` dei nodi, prenotazioni `released`, report scritto.
+5. `handle_node_lost(node_id)` — degrado dichiarato: nuovo piano con i nodi
+   rimasti, `degraded = 1` e `degradation_reason`, poi `preparing → running`; se
+   nessun piano è valido il job va `failed` con motivo.
+6. `reconcile_startup()` — job rimasti attivi senza processi → `failed`
+   (`E_INTERNAL`), prenotazioni `held` → `released`.
+
+### 4.3 Data plane
+
+- L'hub legge il GGUF dal **proprio** disco e `llama-server --rpc` streama i
+  tensori: i nodi **non** hanno bisogno del file. Il `sha256` è verificato
+  sull'hub al download/import.
+- Le porte RPC le alloca l'hub (`_allocate_port` sull'intervallo
+  `rpc_base_port … +rpc_port_count`), poi le comunica con `prepare`.
+- Tra i nodi passano solo attivazioni; tokenizer e chat template restano
+  sull'hub.
+- `rpc_transport = "clear"` ammesso solo in `lan` su rete fidata con avviso;
+  fuori LAN è obbligatorio `"tunnel"` (`require_tunnel_off_lan = true`).
+  Disallineamento → `E_RPC_POLICY`; build diverse → `E_BUILD_MISMATCH`.
+
+### 4.4 Richiesta chat (implementata; backend reale non eseguito)
+
+```text
+client (GUI o /v1) → hub API → tokenizer hub → llama-server (stage 0)
+   ↔ rpc-server nodo A (stage 1) ↔ rpc-server nodo B (stage 2)
+   → SSE delta → client        (metriche per stage dal launcher)
+```
+
+Il percorso è implementato per `llamacpp` e per il motore `mock`; la suite lo
+verifica con il mock e con nodi finti. La catena con `llama-server`/`rpc-server`
+reali non è mai stata eseguita (spike M2 non fatta).
+
+## 5. Processi, lease e pulizia
+
+- Hub: 1 processo app/GUI + 1 launcher per job. Nodo: 1 agente + 1 `rpc-server`
+  per stage.
+- Prenotazioni (`reservations`) con `expires_at`: se l'hub muore, il nodo libera
+  alla scadenza della lease.
+- Chiusura dei processi tramite `platform.terminate_process_tree` (solo i PID
+  tracciati), mai `pkill`/`taskkill` per nome.
+- Stop: grace breve, target ≤ 5 s; poi `force` con kill dell'albero.
+
+## 6. Persistenza
+
+### 6.1 SQLite (`data_dir/meshai.db`), `schema_version = 1`
+
+| Tabella | Campi principali | Scopo |
+|---|---|---|
+| `meta` | `key, value` | `schema_version`, `install_id`, `pairing_fingerprint` |
+| `nodes` | `id, name, os, arch, psk_fingerprint, status, sovereignty, limits_json, manifest_json, last_seen, approved_at, created_at` | nodi accoppiati (`pending/online/offline/revoked/closed`) |
+| `node_secrets` | `node_id, psk_enc` | PSK cifrata con Fernet (mai in chiaro) |
+| `models` | `id, name, path, bytes, sha256, quant, layers, hidden, n_heads, n_kv_heads, ctx_max, license, license_accepted, source, meta_json, installed_at` | catalogo locale |
+| `jobs` | `id, model_id, strategy, topology_json, status, privacy, ctx, params_json, created_at, started_at, ended_at, error_code, error_msg, degraded, degradation_reason` | job |
+| `job_stages` | `job_id, stage, node_id, device, layers_from, layers_to, port, status, expected_vram_gb, ready_ms, load_ms, node_local` | stage per nodo |
+| `job_events` | `job_id, at, kind, payload_json` | transizioni |
+| `reservations` | `node_id, job_id, vram_gb, ram_gb, slots, expires_at, status` | prenotazioni (`held`/`released`) |
+| `usage` | `node_id, model_id, job_id, at, seconds, tokens_in, tokens_out, source` | consumo |
+| `metrics` | `job_id, node_id, metric, value, unit, source, at` | serie di misure |
+| `bench` | `id, model_id, strategy, nodes_json, tok_s, ttft_ms, speedup, config_json, at` | benchmark |
+| `events` | `at, kind, actor, payload_json` | audit applicativo |
+| `pair_codes` | `code_hash, created_at, expires_at, used, attempts` | codici di pairing (solo hash) |
+
+Regole: migrazioni idempotenti (`MIGRATIONS`), WAL, `busy_timeout`, indici su
+stato/data/job, retention configurabile (`keep_jobs_days`, `keep_logs_days`),
+provenienza sempre esplicita via colonna `source` (`measured`, `simulated`,
+`gguf:metadata`, `heuristic`).
+
+### 6.2 File
+
+| Percorso | Contenuto |
+|---|---|
+| `<models_dir>/<org>/<model>/<file>.gguf` + `.gguf.json` | pesi e sidecar (sha256, fonte, licenza accettata, metadati) |
+| `<data_dir>/reports/<job_id>.json` e `.md` | report del job |
+| `<data_dir>/engine/<build>/` | engine pack verificati |
+| `<data_dir>/node_state.json` | stato locale del nodo |
+| `<data_dir>/secret.key` | chiave Fernet locale (`0600`) |
+| log | JSON lines con rotazione e redazione |
+
+## 7. Macchina a stati del job
+
+Stati reali (`models.JobStatus`): `planned`, `preparing`, `ready`, `running`,
+`stopping`, `stopped`, `completed`, `failed`. Il degrado **non** è uno stato:
+è un fatto registrato (`degraded`, `degradation_reason`) mentre il job è in
+`running`/`preparing`.
+
+```text
+planned ──start──▶ preparing ──ready──▶ running ──stop──▶ stopping ──▶ stopped
+   │                    │                  │
+   │                    │                  ├──completa──▶ completed
+   │                    └──errore──────────┴────────────▶ failed
+   └──nessun piano valido / errore────────▶ failed  (E_PLAN_FAILED, E_VRAM_INSUFFICIENT…)
+```
+
+| Stato | Significato | Evento in `job_events` |
+|---|---|---|
+| `planned` | piano calcolato, in attesa di avvio | `created` |
+| `preparing` | porte allocate, `prepare` ai nodi, motore in avvio | `prepare`, `stage_ready` |
+| `ready` | stage pronti, sessione avviabile | — |
+| `running` | inferenza in corso (può essere `degraded`) | `started`, `degraded`, `metrics` |
+| `stopping` | stop richiesto, chiusura in corso | `stop_requested` |
+| `stopped` | chiuso su richiesta | `stopped` |
+| `completed` | generazione terminata normalmente | `completed` |
+| `failed` | errore con `error_code`/`error_msg` | `failed` |
+
+Transizione non ammessa → `E_JOB_STATE` (409). Stati attivi:
+`planned, preparing, ready, running, stopping` (`_ACTIVE_STATUSES`).
+
+## 8. Planner e ammissione (`planner.py`)
+
+```text
+plan(model, nodes, options):
+  candidati = nodi usabili (online, sovranità open, build compatibile)
+  stima per nodo: pesi_stage + KV(ctx) + overhead  ← dichiarata, con source
+  se il modello entra in un nodo → SINGLE (miglior nodo, baseline)
+  altrimenti → PP con split dei layer per velocità stimata (max 4 stage)
+  ogni nodo/insieme scartato lascia DiscardReason(code, message, missing_gb)
+  nessun piano valido → E_PLAN_FAILED con i motivi
+```
+
+Costanti dichiarate: `KV_DTYPE_BYTES = 2.0` (f16; KV q8/q4 = 1.0/0.5),
+`MIN_STAGE_OVERHEAD_GB = 0.35`, `MAX_PP_STAGES = 4`,
+`MAX_COMBINATION_CANDIDATES = 6`.
+
+Formula KV (con GQA/MQA):
+
+```text
+kv_bytes(ctx) = 2 (K,V) * n_layers * n_kv_heads * (hidden/n_heads) * ctx * dtype_bytes
+```
+
+Regole:
+
+- `n_layers`, `hidden`, `n_heads`, `n_kv_heads`, `ctx_max` **letti** dal GGUF
+  (`gguf.py`); se mancano → `E_MODEL_META_MISSING` (422), nessun valore inventato.
+- Se un nodo non dichiara la memoria libera → stima «non dichiarata»
+  (`E_CAPACITY_UNKNOWN`), non zero.
+- Margine VRAM configurabile (`margin_vram = 0.15`), overhead
+  (`overhead_ratio = 0.08`), prenotazioni verificate contro la capacità.
+- Velocità dei nodi: da benchmark **misurati** se presenti, altrimenti euristica
+  dichiarata (PlanDecision.speed_source = `heuristic`); mai spacciata per misura.
+- Vincoli: niente TP tra vendor diversi, niente job tra build diverse
+  (`E_BUILD_MISMATCH`), nodo chiuso → `E_SOVEREIGNTY`.
+- Ogni piano espone `explanation[]`, `discarded[]` (motivi per nodo),
+  `estimated_speedup` **solo** come stima dichiarata quando c'è una baseline.
+
+Degrado (`jobs.handle_node_lost`), sempre visibile:
+
+1. nuovo piano senza il nodo perso, se resta valido (`degraded = 1`);
+2. altrimenti `failed` con motivo e rimedio (`E_NODE_LOST`/`E_PLAN_FAILED`);
+3. mai una risposta parziale spacciata per completa.
+
+## 9. Motori (`engine/`)
+
+- `EngineBackend` (detect, create_session) e `EngineSession` (start, chat, stop,
+  metrics, health); `EngineJobContext` porta piano, modello, nodi, endpoint RPC,
+  timeout. `Chunk` è l'unità di streaming con `usage`/`timings`.
+- `get_engine`: con `backend = "auto"` usa il primo engine pack **verificato**;
+  se non ce n'è uno usa il **motore `mock`** simulato. Con
+  `backend = "llamacpp"` esplicito **non** ripiega in silenzio: il job fallisce
+  con `E_BACKEND_UNAVAILABLE` e la Diagnosi spiega il rimedio.
+- `mock.py`: risposte deterministiche, misure `source="simulated"`, avviso
+  «motore simulato» in UI. Non è una misura di prestazioni.
+- `llamacpp.py`: costruzione dei comandi (`build_hub_command`,
+  `tensor_split_for_plan`), parsing delle metriche, tail dei log.
+- `rpc.py`: `RpcSupervisor` avvia/ferma `rpc-server` per stage con device.
+- `packs.py`: manifest degli engine pack, verifica `sha256`, `detect_engine`.
+
+## 10. Configurazione (`config.py`)
+
+Sezioni e default principali:
+
+| Sezione | Campi (default) |
+|---|---|
+| `[app]` | `language="it"`, `theme="auto"`, `autostart=false`, `tray=true`, `open_browser=true`, `onboarding_done=false` |
+| `[network]` | `gui_host="127.0.0.1"`, `gui_port=8788`, `control_host="lan"`, `control_port=8789`, `node_host="lan"`, `node_port=8790`, `rpc_transport="clear"`, `require_tunnel_off_lan=true`, `mdns=false`, `tls=false`, `rpc_base_port=50052`, `rpc_port_count=48`, `api_key=""`, `heartbeat_interval_s=5`, `node_timeout_s=15`, `prepare_timeout_s=180` |
+| `[engine]` | `backend="auto"` (`auto`/`llamacpp`/`mock`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600` |
+| `[storage]` | `models_dir=""`, `keep_jobs_days=30`, `keep_logs_days=14`, `max_download_mbps=0` |
+| `[sharing]` | `gpu_minutes_day=240`, `debt_max_minutes=60`, `windows=[]`, `sovereignty="open"`, `preempt="deny"` |
+| `[federation]` | `enabled=false`, `portal_enabled=false`, `portal_host="loopback"`, `portal_port=8791`, `mode="batch"`, `require_https=true`, `max_replicas/peers`, `verification="redundant"`, `no_money=true` |
+
+`load_config()` crea il file se manca, valida e mappa gli errori in
+`E_VALIDATION`; `save_config()` scrive atomicamente con backup; `reset_config()`
+ripristina i default. Nessun segreto nel file.
+
+## 11. Requisiti di qualità
+
+- Interfacce esplicite: `EngineBackend`, `EngineSession`, `Planner` (`plan()`),
+  `Database`, `NodeRegistry`, `JobManager`, `MetricsCollector`, `ModelStore`.
+- Tutto testabile con nodi finti in-process o motore `mock`, senza GPU; le
+  misure simulate sono dichiarate e non valgono come prova di prestazioni.
+- Config validata; valori assenti come `null` dichiarato (`E_CAPACITY_UNKNOWN`),
+  mai zero inventato.
+- Errori tipizzati con `code` + `remediation`, mostrati da UI/CLI.
+- Log JSON lines con `job_id`, `node_id`, `component`; redazione dei segreti.
+- **Regola «file sotto le 500 righe» non rispettata ovunque**: `jobs.py` (~856
+  righe), `ui/views.js` (~706) e `hub.py` (~503) la superano; `planner.py`
+  (~479) rientra. Sono debiti tecnici dichiarati, non eccezioni silenziose.
+  Type hints presenti; i test per unità esistono (157 test).

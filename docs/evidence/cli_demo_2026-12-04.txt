@@ -1,0 +1,166 @@
+﻿# Demo CLI MeshAI 0.1.0 - 2026-12-04T22:22:10 - motore simulato dichiarato
+
+## meshai status
+MeshAI 0.1.0 · ruolo hub · modalita' lan · uptime 7.5s
+GUI: http://127.0.0.1:18788/  Motore: mock (ok)
+Nodi: 1 online / 1 totali, 0 in attesa
+  - hub (DESKTOP-TO8AC65) [online] windows/x86_64 NVIDIA GeForce GTX 1060 6GB 5.26/6.0 GB
+Job attivi: 0
+Avviso: data plane RPC in chiaro: ammesso solo su LAN fidata. I dati del prompt viaggiano non cifrati tra i tuoi PC.
+Avviso: motore simulato attivo (nessun modello reale): i job sono marcati source=simulated finche' non installi un engine pack verificato
+exit=0
+
+## meshai models list
+Cartella modelli: G:\PROGETTI_AI\LabAI\MeshAI\.tmp\clidemo\models
+  [catalogo] qwen2.5-3b-instruct-q4_k_m · Q4_K_M · apache-2.0
+  [catalogo] llama-3.2-3b-instruct-q4_k_m · Q4_K_M · llama3.2
+  [catalogo] phi-3.5-mini-instruct-q4_k_m · Q4_K_M · mit
+  [catalogo] mistral-7b-instruct-v0.3-q4_k_m · Q4_K_M · apache-2.0
+  [catalogo] llama-3.1-8b-instruct-q4_k_m · Q4_K_M · llama3.1
+  [catalogo] gemma-2-9b-it-q4_k_m · Q4_K_M · gemma
+  [installato] demo-simulato · Q4_K_M · builtin:simulated
+exit=0
+
+## meshai plan --model demo-simulato
+Modello: demo-simulato · ctx 4096 · motore mock
+Topologia scelta: single
+  stage 0: hub (DESKTOP-TO8AC65) layer 0-31 device cuda:0 VRAM stimata 3.287 GB
+  nota: il modello entra in un solo nodo (hub (DESKTOP-TO8AC65)): topologia single, baseline sempre disponibile
+  fonte pesi velocita': heuristic
+exit=0
+
+## meshai chat --model demo-simulato "Ciao MeshAI, presentati in una frase."
+Risposta simulata dal motore di test MeshAI (nessun modello reale caricato). Prompt ricevuto: «Ciao MeshAI, presentati in una frase.». Generazione deterministica di prova: orchestrazione streaming stop e misure della topologia distribuita quando nessun engine reale e' installato la rete locale i nodi il job la chat funzionano. Le misure di questo job sono marcate source=simulated.
+
+[job job-44247255f9 · single · tok/s 124.8 · TTFT 0.0 ms · fonte simulated]
+exit=0
+
+## meshai jobs list
+job-44247255f9 · demo-simulato · single · running · 2026-12-04T21:22:16+00:00
+exit=0
+
+## meshai bench --model demo-simulato --repeat 1
+bench single · tok/s 122.2 · TTFT 0.0 ms
+speedup: non disponibile (baseline single-node assente per questo modello: esegui 'meshai bench --model <id>' per confrontare)
+NOTA: motore simulato attivo (source=simulated), non un modello reale
+exit=0
+
+## meshai diag
+[ OK ] GUI in ascolto su 127.0.0.1:18788
+        solo loopback: la GUI non e' mai esposta in LAN (cap. 4.1)
+[WARN] control plane solo locale
+        con 'loopback' nessun altro PC puo' accoppiarsi
+        rimedio: Impostazioni > Rete > control_host = lan (rete privata fidata)
+[ OK ] Database SQLite integro
+        integrity_check=ok schema=1
+[WARN] nessun engine pack installato: motore simulato
+        i job funzionano con source=simulated; nessun modello reale caricato
+        rimedio: Aggiungi un engine pack verificato in G:\PROGETTI_AI\LabAI\MeshAI\.tmp\clidemo\engine (vedi docs/INSTALL_*.md)
+[ OK ] 1 modelli installati
+        tutti i file presenti
+[ OK ] 1/1 nodi online
+        hub (DESKTOP-TO8AC65) (online)
+[ OK ] build del motore omogenea
+        build: ['mock-0.1.0']
+[ OK ] VRAM hub (DESKTOP-TO8AC65): 5.26/6.0 GB liberi
+        RTT non misurato
+[ OK ] spazio libero modelli: 271.1 GB
+        G:\PROGETTI_AI\LabAI\MeshAI\.tmp\clidemo\models
+[WARN] data plane RPC in chiaro (solo LAN fidata)
+        le attivazioni viaggiano non cifrate tra i tuoi PC: usa reti fidate
+        rimedio: Imposta network.rpc_transport = tunnel fuori dalla LAN fidata
+[INFO] federazione non implementata
+        Parte II del progetto: spenta di default, nessuna esposizione a Internet
+[ OK ] nessun processo del motore orfano
+
+Esito: sano · motore mock
+exit=0
+
+{
+  "app": "MeshAI",
+  "version": "0.1.0",
+  "protocol": 1,
+  "role": "hub",
+  "mode": "lan",
+  "started_at": "2026-12-04T21:22:04+00:00",
+  "uptime_s": 21.6,
+  "first_run": true,
+  "gui_url": "http://127.0.0.1:18788/",
+  "binds": {
+    "gui": "127.0.0.1:18788",
+    "control": "127.0.0.1:18789",
+    "node": "127.0.0.1:18790"
+  },
+  "engine": {
+    "id": "mock",
+    "version": "0.1.0",
+    "build_id": "mock-0.1.0",
+    "devices": [
+      "cpu"
+    ],
+    "rpc_base_port": null,
+    "available": true,
+    "source": "builtin:simulated"
+  },
+  "ctx_default": 4096,
+  "federation": {
+    "enabled": false,
+    "requested": false,
+    "implemented": false,
+    "note": "Parte II non implementata in questa release"
+  },
+  "nodes": {
+    "total": 1,
+    "online": 1,
+    "pending": 0,
+    "list": [
+      "local-hub"
+    ]
+  },
+  "jobs": {
+    "active": 1,
+    "active_ids": [
+      "job-44247255f9"
+    ],
+    "recent": [
+      {
+        "id": "job-85855aa643",
+        "model_id": "demo-simulato",
+        "strategy": "single",
+        "status": "stopped",
+        "degraded": false
+      },
+      {
+        "id": "job-44247255f9",
+        "model_id": "demo-simulato",
+        "strategy": "single",
+        "status": "running",
+        "degraded": false
+      }
+    ]
+  },
+  "models": {
+    "installed": 1,
+    "ids": [
+      "demo-simulato"
+    ]
+  },
+  "watchdog": {
+    "running": true,
+    "interval_s": 5.0,
+    "ticks": 5,
+    "last_tick": "2026-12-04T21:22:24+00:00",
+    "last_lost": [],
+    "node_timeout_s": 15
+  },
+  "warnings": [
+    "data plane RPC in chiaro: ammesso solo su LAN fidata. I dati del prompt viaggiano non cifrati tra i tuoi PC.",
+    "motore simulato attivo (nessun modello reale): i job sono marcati source=simulated finche' non installi un engine pack verificato"
+  ],
+  "paths": {
+    "data_dir": "G:\\PROGETTI_AI\\LabAI\\MeshAI\\.tmp\\clidemo",
+    "models_dir": "G:\\PROGETTI_AI\\LabAI\\MeshAI\\.tmp\\clidemo\\models",
+    "logs_dir": "G:\\PROGETTI_AI\\LabAI\\MeshAI\\.tmp\\clidemo\\logs",
+    "reports_dir": "G:\\PROGETTI_AI\\LabAI\\MeshAI\\.tmp\\clidemo\\reports"
+  }
+}

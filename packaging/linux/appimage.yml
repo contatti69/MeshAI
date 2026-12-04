@@ -1,0 +1,67 @@
+# appimage.yml - ricetta AppImage di MeshAI (cap. 15.1 / 14.3).
+#
+# ALLO STATO ATTUALE È UNA RICETTA DOCUMENTATA, NON ESEGUITA DALLA CI:
+# la CI resta senza download esterni (linuxdeploy/appimagetool sono binari di
+# terze parti). In locale, o in una release controllata, si eseguono i comandi
+# qui sotto. L'AppImage è il formato "portable senza installazione" su Linux.
+#
+# Prerequisiti: dist/MeshAI-Hub e dist/MeshAI-Node (scripts/build_all.sh),
+#               `file`, `patchelf` (consigliato), FUSE per il test finale.
+# Artefatto atteso: dist/MeshAI-<versione>-x86_64.AppImage
+
+app: meshai
+version: 0.1.0            # sostituita dalla versione di meshai/__init__.py
+arch: x86_64
+output: dist/MeshAI-${version}-x86_64.AppImage
+
+appdir: build/appimage/MeshAI.AppDir
+
+# Layout AppDir richiesto da AppImage (FHS minimo).
+layout:
+  - "${appdir}/usr/bin/meshai"                          # wrapper -> hub
+  - "${appdir}/usr/bin/meshai-node"                     # wrapper -> nodo
+  - "${appdir}/usr/lib/meshai/hub"                      # bundle PyInstaller hub
+  - "${appdir}/usr/lib/meshai/node"                     # bundle PyInstaller nodo
+  - "${appdir}/usr/share/applications/meshai.desktop"
+  - "${appdir}/usr/share/icons/hicolor/256x256/apps/meshai.png"
+  - "${appdir}/AppRun"                                  # symlink a usr/bin/meshai
+  - "${appdir}/meshai.desktop"                          # copia alla radice
+  - "${appdir}/meshai.png"                              # icona alla radice
+
+# Passi (bash, set -euo pipefail). I comandi sono commentati perché la ricetta
+# non viene eseguita automaticamente:
+#
+#   APP=build/appimage/MeshAI.AppDir
+#   rm -rf "$APP"; mkdir -p "$APP/usr/bin" "$APP/usr/lib/meshai" \
+#       "$APP/usr/share/applications" "$APP/usr/share/icons/hicolor/256x256/apps"
+#   cp -a dist/MeshAI-Hub/.  "$APP/usr/lib/meshai/hub/"
+#   cp -a dist/MeshAI-Node/. "$APP/usr/lib/meshai/node/"
+#   printf '#!/bin/sh\nexec "$(dirname "$0")/../lib/meshai/hub/MeshAI-Hub" "$@"\n' \
+#       > "$APP/usr/bin/meshai"; chmod 755 "$APP/usr/bin/meshai"
+#   printf '#!/bin/sh\nexec "$(dirname "$0")/../lib/meshai/node/MeshAI-Node" "$@"\n' \
+#       > "$APP/usr/bin/meshai-node"; chmod 755 "$APP/usr/bin/meshai-node"
+#   sed 's|^Exec=.*|Exec=meshai|' packaging/linux/meshai.desktop \
+#       > "$APP/usr/share/applications/meshai.desktop"
+#   cp "$APP/usr/share/applications/meshai.desktop" "$APP/meshai.desktop"
+#   [ -f packaging/assets/meshai.png ] && cp packaging/assets/meshai.png \
+#       "$APP/usr/share/icons/hicolor/256x256/apps/meshai.png" && \
+#       cp packaging/assets/meshai.png "$APP/meshai.png"
+#   ln -sf usr/bin/meshai "$APP/AppRun"
+#
+# Generazione con linuxdeploy (una sola passata, plugin GTK non necessario
+# perché la GUI è nel browser, non in GTK):
+#
+#   curl -L -o linuxdeploy.AppImage <url-ufficiale-linuxdeploy>
+#   chmod +x linuxdeploy.AppImage
+#   ARCH=x86_64 ./linuxdeploy.AppImage --appdir "$APP" \
+#       --desktop-file "$APP/meshai.desktop" --icon-file "$APP/meshai.png" \
+#       --executable "$APP/usr/lib/meshai/hub/MeshAI-Hub" \
+#       --executable "$APP/usr/lib/meshai/node/MeshAI-Node"
+#   ARCH=x86_64 ./linuxdeploy.AppImage --appdir "$APP" --output appimage
+#   mv MeshAI*.AppImage "dist/MeshAI-${version}-x86_64.AppImage"
+#
+# Note dichiarate:
+# - l'AppImage NON include i pesi dei modelli né gli engine pack (cap. 15.1):
+#   si scaricano alla prima esecuzione, con verifica sha256;
+# - libfuse è richiesto per il mount dell'AppImage (documentare in INSTALL_LINUX);
+# - la GUI resta su 127.0.0.1: l'AppImage non apre porte da sola.

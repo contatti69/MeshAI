@@ -1,0 +1,239 @@
+# Test e matrice di verifica
+
+**Stato**: la suite **esiste ed è verde**. Snapshot verificato il **2026-12-04**
+su Windows, **Python 3.13.2**, venv `.venv`, motore `mock` (simulato). Non è una
+verifica su tre sistemi operativi né su hardware reale: la matrice T1–T6 resta
+«non eseguita» e la spike M2 non è stata fatta. Vedi i limiti al §10.
+
+> Regola di onestà: una funzione non è «fatta» se non è dimostrabile con un test
+> o una misura. Le celle non eseguite restano «non eseguite in questo ambiente».
+> I numeri del motore simulato sono marcati `source="simulated"` e non valgono
+> come misura di prestazioni.
+
+---
+
+## 1. Esito sintetico (eseguito)
+
+| Voce | Valore reale |
+|---|---|
+| Data dell'esecuzione | 2026-12-04 |
+| Ambiente | Windows, Python 3.13.2, venv `.venv`, motore `mock` |
+| Comando | `.venv\Scripts\python.exe -m pytest tests -q` |
+| Test raccolti / eseguiti | **157** |
+| Esito | **157 passed**, nessun fallimento |
+| Ripartizione | 101 unit · 34 integrazione · 18 sicurezza · 4 end-to-end |
+| E2E reale | `scripts/smoke_local.py` → `SMOKE OK` (hub + nodo, processi veri) |
+| UI | 9 pagine verificate in browser headless; screenshot in `docs/evidence/` |
+
+`pytest` dentro il venv attivo funziona con lo stesso comando abbreviato
+(`pytest tests -q`). L'output termina con la riga `157 passed`.
+
+**Non è stato verificato**: CI sui tre sistemi operativi, build PyInstaller reale,
+spike M2, due macchine fisiche, motore `llamacpp` con binari e pesi reali,
+Playwright.
+
+## 2. Piramide reale (file e numeri)
+
+| Livello | File presenti | Test | Cosa coprono | Esito |
+|---|---|---|---|---|
+| **Unit — config** | `tests/unit/test_config.py` | 13 | default, validatori, `0.0.0.0` vietato, GUI loopback, backup, reset, override env, TOML invalido | verde |
+| **Unit — percorsi/errori/DB** | `tests/unit/test_paths_errors_db.py` | 17 | percorsi per OS, scritture atomiche, 35 codici `E_*`, serializzazione, migrazioni, WAL, retention, rollback, riapertura | verde |
+| **Unit — GGUF/planner** | `tests/unit/test_gguf_planner.py` | 22 | parser GGUF e rifiuto file corrotti, formula KV con GQA/MQA, single/PP, split layer, motivi di scarto, build diverse, privacy, nodi pending/offline | verde |
+| **Unit — pairing/segreti** | `tests/unit/test_pairing_secrets.py` | 14 | codice 8 cifre, QR SVG, SAS, monouso, scadenza, limite tentativi, approvazione/revoca, PSK cifrata | verde |
+| **Unit — engine/modelli/misure** | `tests/unit/test_engine_models_metrics.py` | 20 | motore mock deterministico, comandi `llama-server`/`rpc-server`, tensor split, motore auto vs `llamacpp` esplicito, engine pack e checksum, import GGUF e sidecar, licenza download, speedup con e senza baseline | verde |
+| **Unit — trasversali** | `tests/unit/test_misc.py` | 15 | redazione segreti, logging JSON, i18n it/en, asset offline, parser CLI, `version`, errori tipizzati, unit systemd/launchd/Task Scheduler, hardware score/manifest, report JSON/MD/CSV | verde |
+| **Integrazione — API hub** | `tests/integration/test_hub_api.py` | 26 | `/api/status`, onboarding, pairing, nodi e revoca, modelli, piano, chat non-stream e SSE, riuso job, stop, `/v1/models` ed errori OpenAI, ctx oltre limite, settings, federazione spenta, diag, eventi, API key, bench, report | verde |
+| **Integrazione — resilienza** | `tests/integration/test_resilience.py` | 8 | PP su nodi finti, degrado e ripianificazione, nodo perso senza alternativa, prepare fallita, watchdog, riconciliazione al riavvio, stop idempotente, chat dopo stop | verde |
+| **Sicurezza** | `tests/security/test_security.py` | 18 | auth nodo 401, health pubblico senza segreti, pairing errato/tentativi, heartbeat e revoca, control plane autenticato, GUI solo loopback, payload malformato, import e slug senza path traversal | verde |
+| **E2E** | `tests/e2e/test_local.py` | 4 | smoke reale hub+nodo, validità JSON i18n, sintassi JS con `node --check`, accessibilità minima di `index.html`/`app.css` | verde |
+
+File di supporto: `tests/conftest.py` (fixture condivise, client ASGI in-process,
+nodi finti) e `tests/support.py` (porte libere, config temporanea).
+La cartella `tests/fixtures/` **non esiste**: le fixture sono generate a runtime
+in directory temporanee (nessun GGUF o binario versionato).
+
+## 3. Comandi
+
+```powershell
+# Windows, dalla radice del repo, venv già creato
+.venv\Scripts\python.exe -m pytest tests -q        # suite completa: 157 passed
+.venv\Scripts\python.exe -m pytest tests\unit -q   # solo unit (101)
+.venv\Scripts\python.exe -m pytest tests\integration -q
+.venv\Scripts\python.exe -m pytest tests\security -q
+.venv\Scripts\python.exe -m pytest tests\e2e -q    # include lo smoke reale
+.venv\Scripts\python.exe -m pytest -m "not slow" -q
+.venv\Scripts\python.exe -m pytest -m slow -q
+```
+
+```bash
+# Linux / macOS
+.venv/bin/python -m pytest tests -q
+```
+
+Configurazione in `pyproject.toml`: `asyncio_mode = "auto"`,
+`testpaths = ["tests"]`, `addopts = "-q --strict-markers --basetemp=.tmp/pytest-temp"`,
+marker registrato `slow` («test lenti: rete/processi reali»).
+
+Dipendenze di test reali in `pyproject.toml`: `pytest>=8`, `pytest-asyncio>=0.23`
+(extra `dev`), insieme a `build`, `pyinstaller`, `playwright`. **Playwright è
+dichiarata ma nessun test Playwright è stato eseguito**: la verifica UI è stata
+fatta con Microsoft Edge headless (screenshot) e `node --check` per la sintassi
+JavaScript.
+
+## 4. Cosa dimostrano i test (per area)
+
+- **API hub in-process**: `httpx.ASGITransport` sull'app FastAPI, nessuna porta
+  reale occupata. Copre status, pairing, nodi, modelli, piano, job, chat SSE e
+  non-stream, stop, settings, diag, events, reports, bench, API key.
+- **Nodi finti**: il control plane è esercitato con agenti simulati che espongono
+  gli stessi verbi (`/node/health`, `/manifest`, `/prepare`, `/stop`, `/lease`,
+  `/metrics`, `/probe`); servono per PP, degrado, watchdog e riconciliazione.
+- **Sicurezza**: 401 senza PSK, 401 con PSK errata, pairing invalido e limite
+  tentativi, heartbeat di nodo revocato, GUI solo su loopback, `0.0.0.0`
+  rifiutato dalla config, import e slug modello senza path traversal, payload
+  JSON malformato.
+- **E2E**: due processi MeshAI reali (`python -m meshai start` e
+  `python -m meshai node`), home temporanee, pairing con codice a 8 cifre e SAS,
+  approvazione, heartbeat, job con modello `demo-simulato`, chat non-stream e
+  streaming SSE, stop, report, eventi, diagnosi, controllo dei processi orfani.
+
+## 5. Smoke E2E reale (`scripts/smoke_local.py`)
+
+```powershell
+.venv\Scripts\python.exe scripts\smoke_local.py
+# ... [PASS] ... [PASS] ...
+# SMOKE OK: pairing -> job -> chat -> stop, nessun orfano; misure source=simulated.
+```
+
+Cosa fa, con processi veri:
+
+1. verifica che le porte **18788 / 18789 / 18790** siano libere;
+2. crea due home temporanee (`hub` e `node`) con `config.toml` dedicata;
+3. avvia hub e nodo (`python -m meshai start --no-browser`, `python -m meshai node`);
+4. attende `/api/status` e `/node/health`, verifica GUI, UI e i18n servite;
+5. genera un codice di pairing a 8 cifre, esegue `POST /node/pair`, controlla la
+   SAS a 6 cifre e approva il nodo; attende lo stato `online` via heartbeat;
+6. usa il modello `demo-simulato`, crea un job, chiede una chat non-stream e una
+   in streaming SSE, controlla `source=simulated`;
+7. ferma il job, verifica report ed eventi, esegue `/api/diag`;
+8. controlla che non restino processi `llama-server`/`rpc-server` e termina i
+   due processi.
+
+Il test pytest `test_smoke_e2e_hub_nodo` (marker `slow`) esegue lo stesso script
+e fallisce se l'output non contiene `SMOKE OK`.
+
+Limite dichiarato: lo smoke usa il **motore mock**. Non prova il data plane
+llama.cpp RPC, non carica pesi reali e non misura tok/s reali.
+
+## 6. UI: verifica in browser headless
+
+La GUI è stata caricata in **Microsoft Edge headless** con screenshot e senza
+errori console. `index.html`, `app.css`, `app.js`, `core.js`, `views.js` e i due
+file `i18n/it.json` / `i18n/en.json` caricano da `meshai/ui/`, senza risorse
+esterne. Le **9 pagine** (Home, Nodi, Modelli, Chat, Job, Misure, Impostazioni,
+Diagnosi, Federazione) sono state renderizzate; gli screenshot disponibili sono:
+
+| Pagina | File |
+|---|---|
+| Home | [`docs/evidence/home.png`](evidence/home.png) |
+| Nodi | [`docs/evidence/nodes.png`](evidence/nodes.png) |
+| Job | [`docs/evidence/jobs.png`](evidence/jobs.png) |
+| Misure | [`docs/evidence/metrics.png`](evidence/metrics.png) |
+| Impostazioni | [`docs/evidence/settings.png`](evidence/settings.png) |
+| Diagnosi | [`docs/evidence/diag.png`](evidence/diag.png) |
+
+Le pagine Modelli, Chat e Federazione sono state renderizzate nella stessa
+sessione ma non hanno uno screenshot dedicato in `docs/evidence/`. La pagina
+Federazione mostra lo stato «non implementata»: è la Parte II.
+
+Verifiche automatiche UI nella suite: JSON i18n valido per `it` e `en`, sintassi
+dei tre file JS con `node --check`, presenza di `lang="it"`, skip-link,
+`aria-live`, focus visibile e `prefers-reduced-motion`.
+
+## 7. Matrice manuale T1–T7
+
+Stato reale al 2026-12-04:
+
+| # | Hub | Nodo | Backend | Verifica | Esito in questo ambiente |
+|---|---|---|---|---|---|
+| T1 | Windows + NVIDIA | Windows + CPU | llama.cpp RPC | PP, chat, misure | **non eseguita** |
+| T2 | Windows + NVIDIA | Linux + NVIDIA | RPC | PP cross-OS | **non eseguita** |
+| T3 | Linux + NVIDIA | Linux + CPU | RPC | PP | **non eseguita** |
+| T4 | Linux + NVIDIA | macOS CPU | RPC | PP eterogeneo | **non eseguita** |
+| T5 | macOS | macOS | RPC CPU / Metal (se spike ok) | single/PP | **non eseguita** |
+| T6 | Windows | macOS | RPC | PP cross-OS | **non eseguita** |
+| T7 | qualsiasi | stesso host (loopback) | RPC | smoke/regressione | **PASS** con motore `mock` (smoke reale) |
+
+T7 è l'unica riga eseguita: hub e nodo sono due processi reali sullo stesso host,
+con pairing, job, chat e stop verificati. **Non** è stata esercitata la parte RPC
+del data plane: senza engine pack il motore è `mock`. T1–T6 richiedono due
+macchine reali, binari `llama-server`/`rpc-server` e pesi GGUF: non disponibili
+in questo ambiente.
+
+Per ogni riga che verrà eseguita vanno registrati: comandi usati, versioni di app
+ed engine (`build_id`), esito, misure (tok/s, TTFT), problemi e limiti. Le celle
+non confermate restano «non supportate» nella documentazione.
+
+## 8. Test obbligatori prima di una milestone «fatta» (§17.2) — stato
+
+| # | Requisito | Stato reale |
+|---|---|---|
+| 1 | `pytest tests/ -q` verde su Windows, Linux e macOS (CI) | verde **solo Windows** in questo ambiente; CI matrix definita ma non eseguita su runner |
+| 2 | `meshai diag --json` esce 0 su sistema sano, 1 con motivo | implementato; **richiede l'hub attivo** (la CLI fa una chiamata HTTP locale) |
+| 3 | E2E locale: avvio → pairing → job → chat → stop senza processi residui | **verde** (smoke reale) |
+| 4 | `scripts/release_check.py` verde | script presente, **non eseguito** in questo ambiente |
+| 5 | Smoke build: i 3 pacchetti si avviano su macchina pulita | **non eseguito**: nessuna build PyInstaller prodotta |
+| 6 | Test di guasto: kill nodo → degrado/fallback, report, nessun orfano | coperto a livello di integrazione con nodi finti (non con nodi fisici) |
+| 7 | Nessuna regressione su single-node, API e chat | verde (101 unit + 52 integrazione/sicurezza) |
+
+Soglie §16 da misurare, non da promettere: rilevazione guasto ≤ 30 s, stop ≤ 5 s,
+nessun processo orfano, overhead hub ≤ 10%. Con il motore mock non ci sono tok/s
+reali da confrontare.
+
+## 9. Test di guasto coperti (integrazione)
+
+| Scenario | Comportamento verificato | Test |
+|---|---|---|
+| Nodo perso durante il job | degrado con ripianificazione sui nodi rimasti, `degraded=1` e motivo | `test_degrado_ripianifica_su_nodi_rimasti` |
+| Nodo perso senza alternativa | job `failed` con motivo, nessuna risposta parziale | `test_nodo_perso_senza_alternativa_fallisce` |
+| Prepare fallita | job fallisce con errore tracciato | `test_prepare_fallita_fa_fallire_il_job` |
+| Heartbeat scaduto | watchdog marca offline e applica il degrado | `test_watchdog_marca_offline_e_degrada` |
+| Riavvio dopo crash | job attivo senza processi riconciliato a `failed` | `test_riconciliazione_riavvio` |
+| Stop ripetuto | idempotente, nessun errore | `test_stop_idempotente` |
+| Chat dopo stop | errore chiaro, nessun processo residuo | `test_chat_dopo_stop_errore_chiaro` |
+| Revoca durante il job | il nodo revocato non autentica più | `test_cp_heartbeat_nodo_revocato` |
+
+## 10. Limiti onesti (da non dimenticare mai)
+
+- **Spike M2 non eseguita**: il backend `llamacpp` è implementato (costruzione
+  comandi `llama-server --rpc` e `rpc-server`, health, streaming, stop) ma non è
+  mai stato eseguito con binari e pesi reali. Senza engine pack il motore usato è
+  `mock` e le misure sono `source="simulated"`: nessun tok/s reale promesso.
+- **T1–T6 non eseguite**: nessuna coppia di macchine reali, nessun PP cross-OS,
+  nessun Metal verificato.
+- **Federazione (Parte II) non implementata**, spenta di default.
+- **Quote/priorità scheduler non implementate**: la sezione `[sharing]` della
+  config esiste ma non è applicata.
+- **Tray non implementato**: c'è solo il flag `app.tray` in config, nessuna icona.
+- **Nessuna build PyInstaller/Inno Setup/AppImage/DMG prodotta** in questo
+  ambiente: `packaging/` contiene spec, script e workflow, non artefatti.
+- **Playwright dichiarata ma non usata** nei test eseguiti: la UI è stata
+  verificata con Edge headless, screenshot e `node --check`.
+- **CI definita ma non eseguita**: `.github/workflows/ci.yml`, `e2e.yml` e
+  `release.yml` esistono; nessun runner li ha eseguiti in questo ambiente.
+- **`meshai diag` da CLI** funziona solo con l'hub attivo: senza hub risponde
+  `E_NODE_OFFLINE` (è una chiamata HTTP a `127.0.0.1:8788`).
+- **Nessun soak test di 1 h eseguito**: `scripts/soak.py` esiste ma non è stato
+  lanciato qui.
+
+## 11. Criteri per dichiarare una cella «supportata»
+
+1. test automatico verde sulla combinazione (dove automatizzabile);
+2. misura reale registrata qui (tok/s, TTFT, con hardware e versioni);
+3. nessun processo o porta orfani dopo lo stop;
+4. nessun errore non gestito nei log;
+5. comportamento documentato in `docs/ARCHITECTURE.md` e nelle guide di
+   installazione.
+
+Se manca anche uno solo di questi punti, la cella resta «non eseguita» o «non
+supportata» — mai «probabilmente funziona».

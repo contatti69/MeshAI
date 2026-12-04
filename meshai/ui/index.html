@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>MeshAI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M8 20l5-9 4 6 3-4 4 7' stroke='%23fff' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip-link" href="#view" data-i18n="common.skip">Vai al contenuto</a>
+  <div class="app">
+    <aside class="sidebar" aria-label="Navigazione">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <div>
+          <strong>MeshAI</strong>
+          <small id="brand-version">v0.1.0</small>
+        </div>
+      </div>
+      <nav id="nav" class="nav">
+        <a href="#/home" data-page="home" data-i18n="nav.home">Home</a>
+        <a href="#/nodes" data-page="nodes" data-i18n="nav.nodes">Nodi</a>
+        <a href="#/models" data-page="models" data-i18n="nav.models">Modelli</a>
+        <a href="#/chat" data-page="chat" data-i18n="nav.chat">Chatta</a>
+        <a href="#/jobs" data-page="jobs" data-i18n="nav.jobs">Job</a>
+        <a href="#/metrics" data-page="metrics" data-i18n="nav.metrics">Misure</a>
+        <a href="#/settings" data-page="settings" data-i18n="nav.settings">Impostazioni</a>
+        <a href="#/diag" data-page="diag" data-i18n="nav.diag">Diagnosi</a>
+        <a href="#/federation" data-page="federation" data-i18n="nav.federation">Federazione</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="mode-badge" class="badge">LAN</span>
+        <span id="engine-badge" class="badge badge-warn" title="motore di inferenza">…</span>
+        <div class="foot-note" data-i18n="common.local_note">Solo rete locale · nessuna telemetria</div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">MeshAI</h1>
+          <span id="hub-state" class="pill pill-muted">…</span>
+        </div>
+        <div class="topbar-right">
+          <label class="sr-only" for="lang-select" data-i18n="settings.language">Lingua</label>
+          <select id="lang-select" aria-label="Lingua">
+            <option value="it">Italiano</option>
+            <option value="en">English</option>
+          </select>
+          <button id="theme-toggle" class="btn btn-ghost" type="button" title="Tema" aria-label="Tema">◐</button>
+          <button id="refresh" class="btn btn-ghost" type="button" data-i18n-title="common.refresh" title="Aggiorna">⟳</button>
+        </div>
+      </header>
+
+      <div id="banner-first-run" class="banner" hidden>
+        <div>
+          <strong data-i18n="home.first_run_title">Benvenuto in MeshAI</strong>
+          <p data-i18n="home.first_run_text">Prima di iniziare leggi l'avviso sul traffico dati del motore in rete locale.</p>
+        </div>
+        <div class="banner-actions">
+          <button id="ack-onboarding" class="btn btn-primary" data-i18n="home.first_run_ack">Ho capito, inizia</button>
+        </div>
+      </div>
+
+      <main id="view" tabindex="-1">
+        <p class="loading" data-i18n="common.loading">Caricamento…</p>
+      </main>
+
+      <footer class="footer">
+        <span data-i18n="common.footer_local">MeshAI funziona in locale: i tuoi dati e i prompt non escono dalla rete dei tuoi computer.</span>
+        <span id="footer-paths" class="muted"></span>
+      </footer>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" type="button" id="modal-close" data-i18n="common.close">Chiudi</button></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+[Unit]
+# Unit systemd --user del hub MeshAI (GUI + API, cap. 11.3 / 14.3).
+# Template di riferimento: `meshai service install --role hub` scrive la unit
+# definitiva in ~/.config/systemd/user/meshai-hub.service con il percorso reale
+# dell'eseguibile.
+#
+# Nota: il hub resta su loopback di default. Il control plane va in LAN solo se
+# la config lo richiede esplicitamente. Il bundle del hub (meshai.app:main)
+# avvia `meshai start` senza inoltrare sys.argv: oggi la GUI si apre comunque
+# nel browser, e `--no-browser` avra' effetto quando app.py inoltrera' gli
+# argomenti alla CLI.
+Description=MeshAI hub (GUI + API on loopback)
+Documentation=man:meshai(1)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/meshai start --no-browser
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=meshai-hub
+
+[Install]
+WantedBy=default.target

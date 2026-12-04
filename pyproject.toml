@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meshai"
+version = "0.1.0"
+description = "MeshAI - un'unica AI locale distribuita sui tuoi computer (hub + nodi, LAN)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "MeshAI contributors" }]
+keywords = ["ai", "llama.cpp", "distributed", "lan", "offline", "local-first"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+]
+dependencies = [
+  "fastapi>=0.110,<0.116",
+  "uvicorn>=0.27",
+  "httpx>=0.26",
+  "pydantic>=2.6",
+  "psutil>=5.9",
+  "cryptography>=42",
+  "qrcode>=7.4",
+]
+
+[project.optional-dependencies]
+discovery = ["zeroconf>=0.131"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "build", "pyinstaller>=6", "playwright>=1.40"]
+
+[project.scripts]
+meshai = "meshai.cli.main:main"
+
+[tool.setuptools.packages.find]
+include = ["meshai*"]
+
+[tool.setuptools.package-data]
+meshai = ["ui/*", "ui/i18n/*.json", "catalog/*.json", "engine/*.json"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q --strict-markers --basetemp=.tmp/pytest-temp"
+markers = ["slow: test lenti (rete/processi reali)"]

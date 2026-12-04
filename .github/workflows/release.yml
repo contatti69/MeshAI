@@ -1,0 +1,232 @@
+# release.yml - build e bozza di release per i 3 OS (cap. 15.2 / 15.3).
+#
+# Trigger: push di un tag `v*` (es. v0.1.0) oppure workflow_dispatch con il tag
+# in input. Sequenza:
+#   1. check   - release_check + coerenza tag == versione del pacchetto;
+#   2. build   - Windows (.exe Inno Setup + portable zip), Linux (.deb +
+#                tar.gz), macOS (.dmg);
+#   3. release - SHA256SUMS e bozza di release GitHub (pubblicazione manuale).
+#
+# Nessun segreto aggiuntivo: si usa solo GITHUB_TOKEN (permesso contents: write
+# limitato al job di release). Gli engine pack (CUDA/Metal) NON sono inclusi:
+# si scaricano a runtime con verifica sha256 (cap. 15.1).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "tag da pubblicare (es. v0.1.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    name: controlli preliminari
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Nessun segreto, percorso assoluto o file vietato nel pacchetto.
+      - name: release_check (cap. 15.2)
+        shell: bash
+        run: python scripts/release_check.py
+
+      - name: Tag coerente con la versione
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])")"
+          STRIPPED="${TAG#v}"
+          if [ "$VERSION" != "$STRIPPED" ]; then
+            echo "::error::tag '$TAG' != versione '$VERSION' (aggiorna pyproject.toml e meshai/__init__.py)"
+            exit 1
+          fi
+          echo "versione $VERSION coerente con il tag $TAG"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+          - os: ubuntu-latest
+            artifact: linux
+          - os: macos-latest
+            artifact: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Prepara il pacchetto
+        shell: bash
+        run: |
+          if [ ! -f README.md ]; then
+            echo "::warning::README.md assente: creo uno stub per il build"
+            printf '# MeshAI\n' > README.md
+          fi
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      # ---------------------------------------------------------------- Windows
+      - name: Build PyInstaller + portable zip
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/build_all.ps1 -SkipCheck -NoArchive
+          ./packaging/windows/portable.ps1
+
+      - name: Installer Inno Setup
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            Start-Sleep -Seconds 5
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe non trovato" }
+          & $iscc "/DMyAppVersion=${{ needs.check.outputs.version }}" "packaging\windows\installer.iss"
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+
+      # ------------------------------------------------------------------ Linux
+      - name: Build PyInstaller + tar.gz
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: bash scripts/build_all.sh --skip-check
+
+      - name: Pacchetto .deb
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dpkg-dev
+          bash packaging/linux/deb/build_deb.sh
+          # AppImage: fuori dalla CI (linuxdeploy = download esterno), ricetta in
+          # packaging/linux/appimage.yml.
+
+      # ------------------------------------------------------------------ macOS
+      - name: Build PyInstaller + dmg
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          bash scripts/build_all.sh --skip-check --no-archive
+          bash packaging/macos/build_dmg.sh --no-sign
+
+      - name: Elenco artefatti
+        shell: bash
+        run: ls -lh dist || true
+
+      - name: Upload artefatti
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.deb
+            dist/*.dmg
+            dist/*.tar.gz
+
+  release:
+    name: bozza di release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Raccogli artefatti
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -lh
+          count=0
+          : > SHA256SUMS
+          for file in *; do
+            if [ ! -f "$file" ] || [ "$file" = "SHA256SUMS" ]; then
+              continue
+            fi
+            sha256sum "$file" >> SHA256SUMS
+            count=$((count + 1))
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "::error::nessun artefatto scaricato"
+            exit 1
+          fi
+          cat SHA256SUMS
+
+      # Bozza: la pubblicazione resta manuale (cap. 15.2, nessun auto-update).
+      - name: Crea bozza di release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          files="$(ls dist/*.exe dist/*.zip dist/*.deb dist/*.dmg dist/*.tar.gz 2>/dev/null || true)"
+          if [ -z "$files" ]; then
+            echo "::error::nessun pacchetto da allegare"
+            exit 1
+          fi
+          notes="Release MeshAI ${{ needs.check.outputs.version }}.
+
+          Artefatti: setup Windows, portable zip, .deb + tar.gz Linux, .dmg macOS.
+          Checksum: SHA256SUMS. Gli engine pack (CPU/CUDA/Vulkan/Metal) si
+          scaricano al primo avvio con verifica sha256.
+
+          Compatibilita': app ${{ needs.check.outputs.version }} · protocollo 1."
+          # shellcheck disable=SC2086
+          gh release create "$TAG" $files dist/SHA256SUMS \
+            --draft \
+            --title "MeshAI ${{ needs.check.outputs.version }}" \
+            --notes "$notes"

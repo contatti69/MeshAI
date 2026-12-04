@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Entitlements per la firma del bundle macOS (cap. 14.4 / 15.1).
+
+  Uso (sviluppo, firma ad-hoc senza identita'): si invoca codesign con le
+  opzioni runtime e questo file come entitlement, firmando con l'identita'
+  "-" (ad-hoc). Il comando completo e' in packaging/macos/build_dmg.sh.
+
+  Nota: la firma/notarizzazione e' OPZIONALE nell'MVP. Senza firma il bundle
+  gira comunque (Gatekeeper: click destro > Apri, oppure rimuovendo l'attributo
+  di quarantena con "xattr -d com.apple.quarantine MeshAI.app": solo per build
+  di sviluppo, non per la distribuzione).
+
+  Perche' queste chiavi:
+  * allow-unsigned-executable-memory e allow-dyld-environment-variables:
+    il bootloader Python e i moduli C caricati a runtime lo richiedono;
+  * disable-library-validation: i .so dentro Contents/Frameworks non sono
+    firmati con lo stesso team ID;
+  * network client/server: hub e nodo parlano sulla LAN (loopback di default);
+  * app-sandbox resta DISATTIVATO: l'app deve poter eseguire binari
+    dell'engine pack e leggere la cartella modelli scelta dall'utente.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <!-- Release: niente debugger. In sviluppo locale si puo' mettere true. -->
+    <key>com.apple.security.get-task-allow</key>
+    <false/>
+</dict>
+</plist>

@@ -1,0 +1,209 @@
+# Installazione su Windows
+
+**Sistemi**: Windows 10/11 x64 · **Versione**: 0.1.0 · **Python richiesto**: 3.11+
+
+> **Stato**: installazione **dai sorgenti verificata** in questo ambiente
+> (Windows, Python 3.13.2, venv). `meshai` e `python -m meshai` **funzionano**.
+> Gli installer `.exe`/portable sono script presenti in `packaging/`, ma
+> **nessuna build è stata prodotta o firmata** qui. La suite (157 test) gira
+> con `.venv\Scripts\python.exe -m pytest tests -q`. Stato aggiornato:
+> [`../README.md`](../README.md).
+
+---
+
+## 1. Prerequisiti
+
+| Voce | Richiesto |
+|---|---|
+| Windows | 10 (21H2+) o 11, x64 |
+| Python | 3.11 o superiore (64 bit) — serve solo per l'installazione dai sorgenti |
+| Spazio libero | ≥ 10 GB (i modelli GGUF vanno in `%USERPROFILE%\MeshAI\models`) |
+| Rete | rete privata (Ethernet consigliata tra hub e nodi) |
+| Permessi | utente normale; **non** serve amministratore per l'uso, solo per una regola di firewall |
+
+Verifica Python:
+
+```powershell
+python --version
+py -3.12 --version
+```
+
+Se `python` non esiste, installa Python da python.org **spuntando «Add
+python.exe to PATH»**. In alternativa `winget install Python.Python.3.12`.
+
+> Non serve Node.js, non serve un database server, non serve Visual Studio.
+
+## 2. Installazione dai sorgenti (consigliata in questa fase)
+
+```powershell
+cd G:\PROGETTI_AI\LabAI\MeshAI
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+Se PowerShell blocca l'attivazione dello script:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+In `cmd.exe` l'attivazione è `.venv\Scripts\activate.bat`.
+
+Verifica dell'installazione:
+
+```powershell
+python -m meshai version
+python -c "import meshai; print(meshai.__version__, meshai.PROTOCOL_VERSION)"
+python -c "from meshai.errors import all_error_codes; print(len(list(all_error_codes())))"
+```
+
+Suite di test (dalla radice del repo, con il venv attivo):
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests -q     # 157 passed
+```
+
+Primo avvio:
+
+```powershell
+meshai start
+# oppure, senza il launcher installato:
+python -m meshai start
+```
+
+Si apre il browser su `http://127.0.0.1:8788/`. Opzioni: `--port 8788`,
+`--no-browser`, `--home <cartella>`.
+
+Avvio del nodo su un secondo PC:
+
+```powershell
+meshai node --hub http://192.168.1.10:8789
+# oppure con il codice direttamente:
+meshai pair --code 12345678 --hub http://192.168.1.10:8789
+meshai node
+```
+
+Nota: senza un engine pack installato il motore è `mock` (simulato) e la chat
+usa il modello `demo-simulato`. È sufficiente per verificare il flusso, non per
+misurare prestazioni.
+
+## 3. Installazione dal pacchetto (script presenti, nessuna build eseguita)
+
+| Artefatto | Uso |
+|---|---|
+| `MeshAI-0.1.0-setup.exe` (Inno Setup) | installazione classica, voce Start Menu, disinstaller |
+| `MeshAI-0.1.0-portable.zip` | estrazione in una cartella, nessuna installazione |
+
+Non esistono ancora: nessun pacchetto è stato prodotto o firmato. Finché non
+c'è firma del codice, SmartScreen può mostrare «Windows ha protetto il PC»:
+questa è la situazione attesa per una build non firmata e va documentata, non
+aggirata con istruzioni che disattivano la protezione.
+
+## 4. Percorsi usati (nessuna scrittura in `Program Files` a runtime)
+
+| Dato | Percorso |
+|---|---|
+| Config | `%APPDATA%\MeshAI\config.toml` |
+| Dati, DB, segreti | `%LOCALAPPDATA%\MeshAI\` (`meshai.db`, `secret.key`, `node_state.json`) |
+| Modelli | `%USERPROFILE%\MeshAI\models` (configurabile) |
+| Log | `%LOCALAPPDATA%\MeshAI\logs\` |
+| Cache/temp | `%TEMP%\meshai` |
+| Report | `%LOCALAPPDATA%\MeshAI\reports\` |
+| Engine pack | `%LOCALAPPDATA%\MeshAI\engine\<build>\` |
+
+Override utili (anche per isolare una demo):
+
+```powershell
+$env:MESHAI_HOME = "D:\meshai-demo"     # tutto in una cartella
+$env:MESHAI_MODELS = "E:\modelli"       # solo i modelli
+$env:MESHAI_CONFIG = "D:\conf\config.toml"
+```
+
+## 5. Firewall
+
+Al primo avvio in modalità LAN Windows mostra la finestra «Consenti accesso»:
+scegli **Reti private** e **non** le reti pubbliche. MeshAI non aggiunge regole
+di firewall da solo: la scelta è tua.
+
+Regola manuale, se serve (PowerShell **come amministratore**):
+
+```powershell
+New-NetFirewallRule -DisplayName "MeshAI control plane" -Direction Inbound `
+  -Protocol TCP -LocalPort 8789 -Profile Private -Action Allow
+New-NetFirewallRule -DisplayName "MeshAI RPC" -Direction Inbound `
+  -Protocol TCP -LocalPort 50052-50099 -Profile Private -Action Allow
+```
+
+Solo per la rete privata: non creare regole per il profilo Pubblico, non fare
+port forwarding sul router, non attivare UPnP. La GUI (8788) **non** va aperta
+in LAN.
+
+## 6. Servizio di sistema (comando implementato, non verificato qui)
+
+Meccanismo: **Task Scheduler** all'accesso con `meshai node --service`
+(alternativa: servizio Windows in v1).
+
+```powershell
+meshai service install --role node
+meshai service status
+meshai service uninstall
+```
+
+Regole: nessun doppio avvio (lock file/PID), log su file, stop pulito,
+disinstallazione che rimuove il task ma **non** i dati (solo `--purge` li
+rimuove). Il comando `meshai service` è implementato; l'installazione reale del
+servizio **non è stata verificata** in questo ambiente.
+
+## 7. GPU
+
+| Vendor | Supporto previsto | Note |
+|---|---|---|
+| NVIDIA | CUDA (engine pack dedicato) | rilevamento via NVML; driver aggiornato richiesto |
+| AMD | Vulkan best effort | dipende dalla build pinnata; non garantito |
+| Intel | Vulkan best effort | non garantito |
+| Solo CPU | sì | sempre disponibile come fallback |
+
+Nessuna cella è confermata: la **spike M2 non è stata eseguita**. Se la tua
+combinazione non è nella matrice come «confermata», usa single-node su CPU
+oppure attendi l'esito della spike.
+
+## 8. Limitazioni note su Windows
+
+- Nessun pacchetto firmato: SmartScreen e antivirus possono avvisare.
+- Nessuna installazione o aggiornamento silenzioso.
+- Processi figli del motore avviati senza finestra di console (`CREATE_NO_WINDOW`);
+  se vedi una console comparire, è un difetto da segnalare.
+- `taskkill` è usato **solo** sui PID tracciati dall'app, mai per nome.
+- Percorsi lunghi: se la cartella modelli è molto profonda, abilita il supporto
+  ai percorsi lunghi di Windows o usa un percorso corto (`D:\modelli`).
+- Windows Defender può rallentare il primo caricamento dei GGUF: escludere la
+  cartella modelli è una scelta dell'utente, non un'azione automatica dell'app.
+
+## 9. Disinstallazione
+
+**Dagli installer** (quando saranno prodotti): Impostazioni di Windows → App →
+MeshAI → Disinstalla, oppure `meshai service uninstall` prima di rimuovere il
+programma. I dati restano: cancellali da `%LOCALAPPDATA%\MeshAI`,
+`%APPDATA%\MeshAI` e `%USERPROFILE%\MeshAI\models` solo se lo vuoi.
+
+Dai sorgenti: disattiva il venv ed elimina la cartella `.venv`; i dati utente
+restano nei percorsi del punto 4.
+
+## 10. Problemi comuni
+
+| Sintomo | Causa probabile | Rimedio |
+|---|---|---|
+| `meshai: comando non trovato` | venv non attivo | riattiva `.venv\Scripts\Activate.ps1` |
+| `python -m meshai` non parte | venv sbagliato o dipendenze mancanti | `pip install -e ".[dev]"` nel venv |
+| Test falliscono con import error | dipendenze di test mancanti | `pip install -e ".[dev]"` |
+| `E_NODE_OFFLINE` da `meshai diag` | hub non attivo | avvia `meshai start` e riprova |
+| `E_PORT_IN_USE` | porta occupata | `netstat -ano \| findstr :8788`, chiudi l'app o cambia porta |
+| Il nodo non compare sull'hub | firewall o reti diverse | controlla la regola privata e che i PC siano sulla stessa subnet |
+| `E_AUTH` sul nodo | PSK revocata o pairing incompleto | rifai il pairing |
+| `E_VRAM_INSUFFICIENT` | modello troppo grande per lo stage | riduci ctx/layer o usa single-node |
+| L'antivirus blocca `rpc-server` | binario non firmato | verifica lo `sha256` dell'engine pack e consenti il file |
+| «motore simulato attivo» | nessun engine pack installato | è lo stato attuale: installa un engine pack verificato per l'inferenza reale |
+
+Log: `%LOCALAPPDATA%\MeshAI\logs\`. Diagnosi: `meshai diag`.

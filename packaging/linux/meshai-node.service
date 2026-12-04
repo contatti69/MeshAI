@@ -1,0 +1,34 @@
+[Unit]
+# Unit systemd --user del nodo MeshAI (cap. 11.3 / 14.3).
+# Template di riferimento: `meshai service install --role node` genera la unit
+# definitiva in ~/.config/systemd/user/meshai-node.service scrivendo il percorso
+# reale dell'eseguibile (AppImage, /opt, venv), quindi questo file non e'
+# l'unica copia ma la versione da impacchettare con il .deb.
+Description=MeshAI node agent (LAN worker)
+Documentation=man:meshai(1)
+After=network-online.target
+Wants=network-online.target
+# limite di riavvii: una configurazione rotta non deve ciclare all'infinito
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Comando reale della CLI (cap. 10.2): `meshai node` con gli stessi argomenti
+# del terminale (--hub/--code). Il nodo legge la config e il proprio stato; il
+# pairing avviene una volta dalla GUI del hub (codice di 8 cifre).
+ExecStart=/usr/bin/meshai node
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20
+# Il nodo resta nel profilo utente: nessun privilegio, niente /tmp condiviso.
+NoNewPrivileges=true
+PrivateTmp=true
+# Log: journal (per `journalctl --user -u meshai-node`) + file gestiti
+# dall'app in ~/.local/state/meshai/logs/ (cap. 11.1).
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=meshai-node
+
+[Install]
+WantedBy=default.target

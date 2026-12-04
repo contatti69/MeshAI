@@ -1,0 +1,26 @@
+Package: meshai
+# Template del file di controllo Debian: build_deb.sh sostituisce @VERSION@,
+# @ARCH@ e @INSTALLED_SIZE@ prima di dpkg-deb (cap. 15.1).
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+# Placeholder volutamente non instradabile (.invalid, RFC 2606): il
+# manutentore reale va impostato al momento della pubblicazione.
+Maintainer: MeshAI contributors <maintainers@meshai.invalid>
+Installed-Size: @INSTALLED_SIZE@
+# Il pacchetto include il runtime Python (PyInstaller): servono solo le
+# librerie di sistema di base. libvulkan1 è opzionale (backend Vulkan).
+Depends: libc6 (>= 2.31), libstdc++6
+Recommends: libvulkan1
+Suggests: nvidia-driver | nvidia-open
+Description: MeshAI - una sola AI locale distribuita su piu' computer
+ Hub locale (GUI + API su 127.0.0.1:8788) e agente nodo per eseguire modelli
+ GGUF con llama.cpp su piu' macchine della stessa LAN.
+ .
+ Caratteristiche: nessun account, nessuna telemetria, modalita' lan con
+ accoppiamento tramite codice, motore llama.cpp (CPU/CUDA/Vulkan), servizio
+ systemd --user per il nodo, installazione senza sudo dei dati utente.
+ .
+ I pesi dei modelli non sono inclusi nel pacchetto: si scaricano dalla GUI
+ con verifica sha256 oppure si importa un GGUF locale.

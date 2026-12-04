@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Info.plist del bundle macOS di MeshAI (cap. 14.4 / 15.1).
+
+  Sorgente unica: build_dmg.sh lo copia in MeshAI.app/Contents/Info.plist
+  sostituendo @VERSION@ e @BUILD@. Il pacchetto PyInstaller e' one-folder, quindi
+  l'eseguibile sta in Contents/MacOS/MeshAI-Hub e il binario del nodo in
+  Contents/Resources/bin/meshai-node.
+
+  Minimo supportato: macOS 13 (arm64 nativo; Intel best effort).
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>MeshAI</string>
+    <key>CFBundleDisplayName</key>
+    <string>MeshAI</string>
+    <key>CFBundleIdentifier</key>
+    <string>net.meshai.hub</string>
+    <key>CFBundleExecutable</key>
+    <string>MeshAI-Hub</string>
+    <key>CFBundleIconFile</key>
+    <string>meshai.icns</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@BUILD@</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>MIT License - MeshAI contributors</string>
+    <!-- macOS 13+ chiede il permesso "rete locale" alla prima connessione:
+         l'hub resta su 127.0.0.1, il permesso serve solo in modalita' lan con
+         controllo su interfaccia privata e nodi accoppiati. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>MeshAI usa la rete locale solo per collegare i tuoi computer nella stessa LAN (hub e nodi accoppiati). Nessun dato lascia la rete locale.</string>
+    <!-- Schema meshai:// usato dal QR di accoppiamento (cap. 8.1). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>net.meshai.pair</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>meshai</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

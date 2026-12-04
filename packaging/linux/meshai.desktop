@@ -1,0 +1,20 @@
+[Desktop Entry]
+# Voce di menu di MeshAI (cap. 14.3). Installata da .deb/AppImage in
+# /usr/share/applications (sistema) o ~/.local/share/applications (utente).
+# `meshai start` apre il browser di sistema su http://127.0.0.1:8788: nessun
+# flag obbligatorio, quindi la voce funziona anche senza argomenti.
+Type=Application
+Version=1.0
+Name=MeshAI
+GenericName=Local distributed AI
+Comment=Un'unica AI locale distribuita sui tuoi computer: hub e nodi in LAN
+Comment[en]=One local AI distributed across your computers: hub and nodes on the LAN
+Exec=meshai start
+TryExec=meshai
+Icon=meshai
+Terminal=false
+Categories=Network;Utility;Science;
+Keywords=ai;llm;llama;local;offline;lan;mesh;
+StartupNotify=true
+StartupWMClass=MeshAI
+# Nessuna risorsa esterna: la GUI e' servita dal processo locale (cap. 10.1).

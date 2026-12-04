@@ -1,0 +1,50 @@
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# --- dati locali di MeshAI (mai nel repository) ------------------------------
+.tmp/
+meshai.db
+meshai.db-wal
+meshai.db-shm
+secret.key
+node_state.json
+config.toml
+config.toml.bak-*
+models/
+reports/
+logs/
+*.gguf
+*.gguf.json
+*.gguf.part
+
+# --- segreti -----------------------------------------------------------------
+.env
+*.pem
+*.key
+*.p12
+*.pfx
+
+# --- editor e OS -------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- build/packaging ---------------------------------------------------------
+*.spec.bak
+MeshAI-*/
+packaging/assets/icons/

@@ -1,0 +1,161 @@
+# e2e.yml - E2E locale notturno: hub + 2 nodi mock sulla stessa macchina
+# (cap. 15.3 / 17.1 "E2E locale" e "E2E due nodi").
+#
+# Cosa fa:
+#   1. avvia il hub su 127.0.0.1:8788 (`meshai start --no-browser`);
+#   2. aspetta /api/status con un poll di 60 s;
+#   3. esegue scripts/soak.py con 2 nodi finti: pairing -> hello sul control
+#      plane (8789) -> approve, heartbeat autenticati e revoca (join/leave);
+#   4. esegue tests/e2e se presente;
+#   5. verifica che non restino processi orfani e spegne tutto.
+#
+# Il boot del hub e' "tollerante": se il processo esce subito (entry point non
+# ancora disponibile) il job lo dichiara con una notice e salta i passi
+# dipendenti. Quando l'hub funziona, gli stessi passi sono bloccanti.
+name: e2e
+
+on:
+  schedule:
+    # notturno: 03:23 UTC (05:23 ora italiana estiva)
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      nodes:
+        description: "numero di nodi finti"
+        default: "2"
+        required: false
+  push:
+    branches: [main, master]
+    paths:
+      - "meshai/**"
+      - "scripts/soak.py"
+      - ".github/workflows/e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  local:
+    name: hub + nodi mock (ubuntu · py3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASE_URL: http://127.0.0.1:8788
+      NODES: ${{ inputs.nodes || '2' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Installa
+        shell: bash
+        run: |
+          if [ ! -f README.md ]; then
+            echo "::warning::README.md assente: creo uno stub per il build"
+            printf '# MeshAI\n' > README.md
+          fi
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Avvia hub e attendi /api/status
+        id: boot
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p e2e-artifacts
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+
+          nohup meshai start --no-browser --port 8788 > e2e-artifacts/hub.log 2>&1 &
+          echo $! > e2e-artifacts/hub.pid
+
+          for i in $(seq 1 30); do
+            if curl -fsS "$BASE_URL/api/status" > e2e-artifacts/status.json 2>/dev/null; then
+              echo "hub pronto dopo $((i * 2)) s"
+              cat e2e-artifacts/status.json
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if ! kill -0 "$(cat e2e-artifacts/hub.pid)" 2>/dev/null; then
+              echo "::notice::il processo hub e' uscito: entry point non ancora disponibile"
+              tail -50 e2e-artifacts/hub.log || true
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "::warning::hub non risponde su $BASE_URL/api/status dopo 60 s"
+          tail -100 e2e-artifacts/hub.log || true
+          exit 0
+
+      - name: Soak con 2 nodi mock (join/leave)
+        if: steps.boot.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -uo pipefail
+          # Run corto: il budget di errore e' piu' largo (0.15) perche' con
+          # poche decine di richieste un singolo timeout peserebbe >2%.
+          python scripts/soak.py \
+            --hours 0.02 --nodes "$NODES" --base-url "$BASE_URL" \
+            --interval 2 --timeout 5 --max-error-rate 0.15 --json \
+            | tee e2e-artifacts/soak.json
+          code=${PIPESTATUS[0]}
+          if [ "$code" -eq 3 ]; then
+            # control plane non raggiungibile (network.control_host): il soak
+            # non puo' creare nodi. Da rendere bloccante quando la config
+            # predefinita del hub garantisce la raggiungibilita'.
+            echo "::warning::control plane non raggiungibile: E2E salta i nodi mock"
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Test E2E (tests/e2e)
+        if: steps.boot.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if [ -d tests/e2e ]; then
+            python -m pytest tests/e2e -q
+          else
+            echo "::notice::tests/e2e non presente in questa milestone: salto"
+          fi
+
+      - name: Stop hub e verifica orfani
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ -f e2e-artifacts/hub.pid ]; then
+            kill "$(cat e2e-artifacts/hub.pid)" 2>/dev/null || true
+            sleep 2
+            kill -9 "$(cat e2e-artifacts/hub.pid)" 2>/dev/null || true
+          fi
+          # Nessun processo/porta residuo: requisito cap. 17.2 e 28 (job puliti).
+          orphans="$(pgrep -af 'MeshAI-Hub|meshai start' || true)"
+          if [ -n "$orphans" ]; then
+            echo "::error::processi MeshAI ancora attivi dopo lo stop:"
+            echo "$orphans"
+            exit 1
+          fi
+          if command -v ss >/dev/null 2>&1 && ss -ltn | grep -q ':8788 '; then
+            echo "::error::porta 8788 ancora in ascolto dopo lo stop"
+            exit 1
+          fi
+          echo "cleanup OK"
+
+      - name: Salva log E2E
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7

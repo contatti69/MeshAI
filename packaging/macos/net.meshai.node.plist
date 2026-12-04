@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LaunchAgent del nodo MeshAI (cap. 11.3 / 14.4).
+
+  Template di riferimento: il comando `meshai service install` con ruolo node
+  genera il file definitivo in ~/Library/LaunchAgents/net.meshai.node.plist con
+  percorso dell'eseguibile e log espansi nel profilo dell'utente. launchd NON
+  espande "~", quindi @HOME@ va sostituito con la home assoluta dell'utente
+  (es. quella restituita da "echo $HOME") prima del caricamento.
+
+  Caricamento manuale (utente, senza sudo):
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/net.meshai.node.plist
+    launchctl print gui/$(id -u)/net.meshai.node
+    launchctl bootout  gui/$(id -u)/net.meshai.node
+
+  L'argomento passato al binario attiva la modalita' servizio (nessuna GUI).
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>net.meshai.node</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/MeshAI.app/Contents/Resources/bin/meshai-node</string>
+    </array>
+
+    <!-- Il nodo parte all'accesso: nessuna interazione richiesta. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- Come il plist generato da meshai service install: niente restart
+         automatico (l'agente ha gia' il proprio ciclo di retry). -->
+    <key>KeepAlive</key>
+    <false/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>StandardOutPath</key>
+    <string>@HOME@/Library/Logs/MeshAI/node.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOME@/Library/Logs/MeshAI/node.err.log</string>
+    <key>WorkingDirectory</key>
+    <string>@HOME@</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- Percorsi minimi: l'app risolve da se' config/dati con paths.py. -->
+        <key>PATH</key>
+        <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+</dict>
+</plist>

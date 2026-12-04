@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "note": "Engine pack verificati (binari llama.cpp). Nessun binario non verificato viene eseguito: ogni voce DEVE dichiarare url, sha256 dei binari, versione e build_id. L'elenco e' vuoto in questa release: gli engine pack vanno aggiunti dal maintainer dopo la spike M2 e la verifica dei checksum. Nel frattempo MeshAI usa il motore simulato dichiarato (source=simulated) per test e demo, e rifiuta l'avvio di job reali con E_BACKEND_UNAVAILABLE.",
+  "packs": []
+}
