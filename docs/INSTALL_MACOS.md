@@ -121,8 +121,9 @@ Altri permessi:
   accettare connessioni in ingresso. Accetta solo se hai scelto di usare la
   modalità LAN; altrimenti rifiuta e resta su single-node.
 - **Full Disk Access**: non necessario.
-- **Keychain**: richiesto per conservare le PSK in modo sicuro (previsto);
-  l'app non deve salvare segreti in chiaro.
+- **Keychain**: **non usato**. Le PSK sono cifrate con Fernet nel DB e la chiave
+  locale sta in `<data_dir>/secret.key` con permessi `0600`; nessun segreto è in
+  chiaro nella config o nei log.
 
 ## 5. Percorsi
 

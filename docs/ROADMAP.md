@@ -1,7 +1,8 @@
 # Roadmap
 
-**Versione corrente**: `0.1.0` — **Parte I (Core LAN) M0–M8 completata lato
-codice e test; M9 parziale (solo documentazione)**
+**Versione corrente**: `0.1.0` — **Parte I (Core LAN): M0–M8 implementati e
+coperti da test, salvo la spike M2 e la build M8 non eseguite; M9 parziale (solo
+documentazione)**
 (snapshot verificato: 2026-12-04; repository attivo)
 **Regola (RT8)**: ogni milestone lascia il progetto avviabile, testato e
 documentato. Una milestone si dichiara «fatta» solo con le evidenze richieste
@@ -174,7 +175,7 @@ checksum.
 | # | Criterio | Stato |
 |---|---|---|
 | S1 | Bind `127.0.0.1` di default; LAN solo su scelta esplicita; nessuna porta su Internet; nessun UPnP/relay | **soddisfatto e testato** (GUI loopback, `0.0.0.0` rifiutato) |
-| S2 | PSK per nodo, try limit, scadenza codice, revoca immediata; segreti in keychain/`0600` | **soddisfatto e testato** (PSK Fernet, 401, revoca) |
+| S2 | PSK per nodo, try limit, scadenza codice, revoca immediata; segreti in file `0600` (keychain non usato) | **soddisfatto e testato** (PSK Fernet, 401, revoca) |
 | S3 | Data plane solo su rete fidata; rischio `rpc-server` documentato e mitigato; limiti e cleanup | **documentato**; mitigazioni di enforcement parziali (nessun TLS/RPC auth) |
 | S4 | Test di sicurezza verdi; nessun dato personale nei report esportabili | **18 test verdi**; nessuna revisione di sicurezza indipendente |
 

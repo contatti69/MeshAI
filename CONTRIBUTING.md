@@ -92,11 +92,12 @@ Valgono per ogni modifica e derivano dalle regole di ingaggio della spec
 | `httpx` | client del control plane con timeout e retry | `requests` (sync) |
 | `pydantic>=2` | schema di config, manifest, job, piano validati | dataclass + validazione manuale |
 | `psutil` | RAM, CPU, dischi, processi per il manifest hardware | chiamate di sistema per OS |
-| `cryptography` | PSK, HMAC del control plane, Ed25519 (Parte II) | `hashlib` da solo (non basta) |
+| `cryptography` | PSK cifrate (Fernet), HMAC per la SAS; Ed25519 (Parte II) | `hashlib` da solo (non basta) |
 | `qrcode` | QR del pairing | PNG generato a mano |
 | `zeroconf` *(extra)* | scoperta mDNS opzionale, spenta di default | broadcast UDP (vietato: troppo invasivo) |
-| `pytest`, `pytest-asyncio` *(dev)* | suite di test | unittest (meno ergonomico) |
-| `build`, `pyinstaller` *(dev/build)* | pacchetti per i 3 OS | cx_Freeze, Briefcase |
+| `pytest`, `pytest-asyncio` *(dev)* | suite di test (157 test) | unittest (meno ergonomico) |
+| `build`, `pyinstaller` *(dev)* | pacchetti per i 3 OS | cx_Freeze, Briefcase |
+| `playwright` *(dev)* | dichiarata per i test UI previsti; **non usata** nei test eseguiti (Edge headless + `node --check`) | Selenium |
 
 Regole per una nuova dipendenza:
 

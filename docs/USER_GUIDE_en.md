@@ -104,12 +104,12 @@ Warning: simulated engine active (no real model)
 
 1. on the hub: Home → "Connect a computer": the 8-digit code appears (valid for
    **5 minutes**) together with the QR;
-2. on the other PC start the node and choose "Connect to a hub", or from a
-   terminal:
+2. on the other PC start the **headless node** (it has no GUI of its own),
+   passing the hub address and optionally the code:
 
    ```powershell
    meshai node --hub http://192.168.1.10:8789
-   # or explicit pairing:
+   # or explicit pairing, then start the node:
    meshai pair --code 12345678 --hub http://192.168.1.10:8789
    meshai node
    ```

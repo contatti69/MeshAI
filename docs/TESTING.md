@@ -26,7 +26,8 @@ verifica su tre sistemi operativi né su hardware reale: la matrice T1–T6 rest
 | UI | 9 pagine verificate in browser headless; screenshot in `docs/evidence/` |
 
 `pytest` dentro il venv attivo funziona con lo stesso comando abbreviato
-(`pytest tests -q`). L'output termina con la riga `157 passed`.
+(`pytest tests -q`). L'esito è **157 passed**; l'output della suite è conservato
+in [`docs/evidence/pytest_2026-12-04.txt`](evidence/pytest_2026-12-04.txt).
 
 **Non è stato verificato**: CI sui tre sistemi operativi, build PyInstaller reale,
 spike M2, due macchine fisiche, motore `llamacpp` con binari e pesi reali,
@@ -142,9 +143,12 @@ Diagnosi, Federazione) sono state renderizzate; gli screenshot disponibili sono:
 | Impostazioni | [`docs/evidence/settings.png`](evidence/settings.png) |
 | Diagnosi | [`docs/evidence/diag.png`](evidence/diag.png) |
 
-Le pagine Modelli, Chat e Federazione sono state renderizzate nella stessa
-sessione ma non hanno uno screenshot dedicato in `docs/evidence/`. La pagina
-Federazione mostra lo stato «non implementata»: è la Parte II.
+La pagina Federazione mostra lo stato «non implementata»: è la Parte II. Nella
+stessa cartella ci sono anche le evidenze testuali
+[`pytest_2026-12-04.txt`](evidence/pytest_2026-12-04.txt),
+[`smoke_local_2026-12-04.txt`](evidence/smoke_local_2026-12-04.txt) e
+[`cli_demo_2026-12-04.txt`](evidence/cli_demo_2026-12-04.txt); l'elenco completo
+è in [`docs/evidence/README.md`](evidence/README.md).
 
 Verifiche automatiche UI nella suite: JSON i18n valido per `it` e `en`, sintassi
 dei tre file JS con `node --check`, presenza di `lang="it"`, skip-link,
@@ -201,7 +205,10 @@ reali da confrontare.
 | Riavvio dopo crash | job attivo senza processi riconciliato a `failed` | `test_riconciliazione_riavvio` |
 | Stop ripetuto | idempotente, nessun errore | `test_stop_idempotente` |
 | Chat dopo stop | errore chiaro, nessun processo residuo | `test_chat_dopo_stop_errore_chiaro` |
-| Revoca durante il job | il nodo revocato non autentica più | `test_cp_heartbeat_nodo_revocato` |
+| Revoca del nodo | il nodo revocato non autentica più (heartbeat respinto) | `test_cp_heartbeat_nodo_revocato` |
+
+Nota: la **revoca a job attivo** non è provata end-to-end; è un limite dichiarato
+anche in `SECURITY.md`.
 
 ## 10. Limiti onesti (da non dimenticare mai)
 

@@ -8,7 +8,6 @@ macchine, e non sostituiscono la matrice T1–T6 di `docs/TESTING.md`.
 |---|---|
 | `home.png` | Home con i 4 passi reali (stato hub, motore simulato dichiarato) |
 | `nodes.png` | Pagina Nodi con hardware rilevato del nodo locale (GPU/VRAM/RAM) |
-| `models.png` | Catalogo curato, licenze, tab Installati, avviso motore simulato |
 | `jobs.png` | Job con stato, topologia e stop |
 | `metrics.png` | Benchmark registrati (tok/s del motore simulato) |
 | `settings.png` | Impostazioni con porte, margine VRAM, percorsi reali |

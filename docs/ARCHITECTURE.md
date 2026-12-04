@@ -2,14 +2,15 @@
 
 **Versione**: 0.1.0 · **Snapshot del codice**: 2026-12-04
 
-> Stato: **Parte I (Core LAN) M0–M8 completa lato codice e test**. Esistono
-> librerie di dominio, hub HTTP (`/v1`, `/api`, `/cp`), server del nodo,
-> watchdog, servizi di piattaforma, CLI, script/CI, packaging e una GUI con 9
-> pagine verificata in browser headless. La suite ha **157 test verdi** (101
-> unit, 34 integrazione, 18 sicurezza, 4 e2e). **Mancano**: `scheduler.py`
-> (quote/priorità), tray, TLS, TP/replica e la **verifica su hardware reale**
-> (spike M2, matrice T1–T6). Il repository è in scrittura attiva: qui vale lo
-> snapshot del 2026-12-04.
+> Stato: **Parte I (Core LAN): M0–M8 implementati e coperti da test, salvo spike
+> M2 e build M8**. Esistono librerie di dominio, hub HTTP (`/v1`, `/api`,
+> `/cp`), server del nodo, watchdog, servizi di piattaforma, CLI, script/CI,
+> packaging e una GUI con 9 pagine verificata in browser headless. La suite ha
+> **157 test verdi** (101 unit, 34 integrazione, 18 sicurezza, 4 e2e).
+> **Mancano o non sono eseguiti**: `scheduler.py` (quote/priorità), tray, TLS,
+> TP/replica, **verifica su hardware reale** (spike M2, matrice T1–T6) e **build
+> dei pacchetti**. Il repository è in scrittura attiva: qui vale lo snapshot del
+> 2026-12-04.
 > Per ogni componente la tabella indica lo stato reale; «pianificato» significa
 > che il file non esiste.
 

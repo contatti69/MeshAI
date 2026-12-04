@@ -64,7 +64,7 @@ rimedio. Serializzazione reale (`MeshError.to_dict()`):
 Compatibile con lo stile OpenAI (`error.message`, `error.type`, `error.code`),
 così un client OpenAI esistente mostra un messaggio utile.
 
-### 3.1 Codici implementati (34)
+### 3.1 Codici implementati (35)
 
 | Codice | HTTP | Retry | Significato |
 |---|---|---|---|
@@ -76,6 +76,7 @@ così un client OpenAI esistente mostra un messaggio utile.
 | `E_NODE_NOT_FOUND` | 404 | | nodo sconosciuto |
 | `E_NODE_LOST` | 503 | | heartbeat scaduto |
 | `E_NODE_OFFLINE` | 503 | | nodo non raggiungibile |
+| `E_HUB_OFFLINE` | 503 | | hub non raggiungibile (usato dalla CLI) |
 | `E_TIMEOUT` | 504 | sì | operazione scaduta |
 | `E_VRAM_INSUFFICIENT` | 507 | | VRAM/RAM insufficiente per lo stage |
 | `E_MODEL_META_MISSING` | 422 | | metadati GGUF mancanti: stima impossibile |
@@ -180,8 +181,9 @@ Note di progetto:
 | `POST /cp/node/heartbeat` | Bearer PSK | `node_id`, risorse libere, modelli in cache, uptime, load, stage attivi | conferma |
 | `POST /cp/node/manifest` | Bearer PSK | `node_id` | conferma |
 
-Heartbeat previsto ogni **5 s** (`heartbeat_interval_s`); caduta rilevata entro
-`node_timeout_s = 15 s` (soglia §16: ≤ 30 s).
+Heartbeat ogni **5 s** (`heartbeat_interval_s`); caduta rilevata entro
+`node_timeout_s = 15 s` (soglia §16: ≤ 30 s). Il watchdog e la riconciliazione
+sono coperti da test di integrazione; la soglia reale non è misurata su hardware.
 
 ## 6. Messaggi del control plane (semantica, spec §8.3)
 

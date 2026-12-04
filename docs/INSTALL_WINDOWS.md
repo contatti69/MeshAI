@@ -142,7 +142,7 @@ in LAN.
 
 ## 6. Servizio di sistema (comando implementato, non verificato qui)
 
-Meccanismo: **Task Scheduler** all'accesso con `meshai node --service`
+Meccanismo: **Task Scheduler** all'accesso, con un task che avvia il nodo
 (alternativa: servizio Windows in v1).
 
 ```powershell

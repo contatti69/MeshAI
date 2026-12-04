@@ -34,7 +34,7 @@ MeshAI funziona anche senza Internet.
 | Voce | Minimo | Consigliato |
 |---|---|---|
 | Sistema | Windows 10/11, Linux x64, macOS 13+ | Windows 11, Linux recente, macOS su Apple Silicon |
-| Python (dai sorgenti) | 3.11 | 3.12 al momento della verifica: 3.13.2 |
+| Python (dai sorgenti) | 3.11 | 3.13.2 (ambiente di verifica della suite) |
 | RAM | 8 GB | 16 GB o più |
 | Disco libero | 10 GB | 50 GB+ (i modelli GGUF sono grandi) |
 | Rete | LAN con cavo o Wi-Fi stabile | cavo Ethernet 1 GbE tra hub e nodi |
@@ -106,11 +106,12 @@ Avviso: motore simulato attivo (nessun modello reale)
 
 1. sull'hub, Home → «Collega un computer»: compare il codice di 8 cifre (valido
    **5 minuti**) e il QR;
-2. sull'altro PC avvia il nodo e scegli «Collegati a un hub», oppure da terminale:
+2. sull'altro PC avvia il **nodo headless** (non ha una GUI propria), passando
+   l'indirizzo dell'hub e, se vuoi, il codice:
 
    ```powershell
    meshai node --hub http://192.168.1.10:8789
-   # oppure pairing esplicito:
+   # oppure pairing esplicito, poi avvio del nodo:
    meshai pair --code 12345678 --hub http://192.168.1.10:8789
    meshai node
    ```

@@ -75,11 +75,28 @@ questa documentazione.
 | Verifica su hardware reale (spike M2) | **assente** | il backend `llamacpp` è implementato ma mai eseguito con binari/pesi reali |
 | Matrice T1–T6 su due macchine | **non eseguita** | solo T7 loopback via smoke, con motore mock |
 | Build PyInstaller e installer | **non eseguita** | spec e script ci sono; nessun artefatto prodotto in questo ambiente |
+| CI su runner (3 OS) | **non eseguita** | `.github/workflows/{ci,e2e,release}.yml` definiti, mai lanciati qui |
+| Soak test 1 h | **non eseguito** | `scripts/soak.py` presente, non lanciato |
 | Quote/priorità scheduler | **non implementate** | `[sharing]` in config esiste ma non è applicata; nessun `scheduler.py` |
 | Tray icon | **non implementato** | solo il flag `app.tray`; nessuna icona |
 | TLS sul control plane | **non implementato** | previsto per M9/v1 |
 | TP e replica+router | **non implementati** | M9/v1, subordinati a una spike misurata |
 | Federazione (Parte II) | **non implementata** | spenta di default, nessun `meshai/federation/` |
+
+### Stato per milestone
+
+| Milestone | Stato reale |
+|---|---|
+| **M0** — Scheletro, config, DB, CLI, GUI minima | **completata lato codice e test**; build smoke **non eseguita** |
+| **M1** — Pairing, nodo, manifest, heartbeat, revoca | **completata e verificata in loopback** (smoke + test); non su due PC fisici |
+| **M2** — Spike engine cross-platform | **non eseguita (bloccante)**: backend implementato, mai provato con binari/pesi reali |
+| **M3** — Catalogo, download, import, stime, pagina Modelli | **completata lato codice e test**; download di rete reale non eseguito qui |
+| **M4** — llama.cpp, job single + PP, chat `/v1`, monitor | **completata con motore mock e nodi finti**; non su hardware reale |
+| **M5** — Watchdog, lease, degrado, riconciliazione | **completata e coperta da 8 test di resilienza**; quote/priorità assenti |
+| **M6** — Misure, bench, storico, export | **completata e testata**; valori reali assenti (mock `simulated`) |
+| **M7** — UI 9 pagine, i18n, accessibilità | **completata e verificata in browser headless**; tray non implementato |
+| **M8** — Servizi, packaging 3 OS, CI | **parziale**: script/spec/workflow presenti, **nessuna build prodotta** |
+| **M9** — TP/replica, quote, TLS, hardening, release | **parziale (solo documentazione)**; TP/replica/TLS/tray non implementati |
 
 **Conseguenze pratiche oggi**
 
@@ -107,7 +124,7 @@ python -c "import meshai; print(meshai.__version__, meshai.PROTOCOL_VERSION)"
 # → 0.1.0 1
 
 python -c "from meshai.errors import all_error_codes; print(len(list(all_error_codes())))"
-# → 34
+# → 35
 
 python -c "from meshai.config import default_config; c=default_config(); print(c.network.gui_host, c.network.gui_port, c.network.control_port, c.engine.backend, c.federation.enabled)"
 # → 127.0.0.1 8788 8789 auto False
@@ -249,8 +266,9 @@ Su due computer della stessa rete, senza server, DNS o account:
 1. si installa MeshAI su entrambi;
 2. sul primo si avvia l'app: la Home mostra «Nessun nodo collegato», il codice di
    accoppiamento e il QR;
-3. sul secondo si sceglie «Collegati a un hub» e si digita o si scansiona il
-   codice: il nodo compare nella GUI del primo con hardware, VRAM/RAM e stato;
+3. sul secondo si avvia il **nodo headless** con l'indirizzo dell'hub e il codice
+   mostrato dall'hub: il nodo compare nella GUI del primo con hardware, VRAM/RAM
+   e stato, in attesa di approvazione;
 4. si sceglie un modello (es. 8B GGUF Q4) che **non entra** nel primo PC:
    l'app propone una topologia e avvia il job con un click;
 5. la chat risponde in streaming come **un'unica AI**; la pagina Job mostra
