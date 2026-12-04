@@ -1,0 +1,12 @@
+# Normalizzazione fine di riga: i file di testo usano LF in tutti i sistemi.
+* text=auto eol=lf
+
+# Binari
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.zip binary
+*.dmg binary
+*.exe binary
+*.gguf binary
