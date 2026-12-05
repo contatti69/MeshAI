@@ -13,7 +13,7 @@ from meshai import __version__
 from meshai.errors import MeshError
 from meshai.hardware import build_manifest, hardware_score
 from meshai.logging_setup import redact, setup_logging
-from meshai.platform import services as platform_services
+from meshai.platform import is_windows, services as platform_services
 from meshai.report import build_report, export_csv, report_markdown, write_report
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -186,9 +186,12 @@ def test_windows_task_commands():
 
 def test_exec_command_da_sorgenti():
     command = platform_services.exec_command("node")
-    # su Windows l'avvio automatico usa pythonw.exe per non aprire la console
-    assert Path(command[0]).name in {"python.exe", "pythonw.exe"}
-    assert Path(command[0]).parent == Path(sys.executable).parent
+    if is_windows():
+        # su Windows l'avvio automatico usa pythonw.exe per non aprire la console
+        assert Path(command[0]).name in {"python.exe", "pythonw.exe"}
+        assert Path(command[0]).parent == Path(sys.executable).parent
+    else:
+        assert Path(command[0]) == Path(sys.executable)
     assert command[1:] == ["-m", "meshai", "node"]
     hub_command = platform_services.exec_command("hub")
     assert hub_command[1:] == ["-m", "meshai", "start", "--no-browser"]
