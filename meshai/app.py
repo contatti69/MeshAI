@@ -71,13 +71,19 @@ def run_hub(
     print("control plane:", f"{config.network.control_host}:{config.network.control_port}")
     print("Premi Ctrl+C per fermare MeshAI (stop pulito di job e processi).")
     try:
-        asyncio.run(_serve(config, paths, url, open_browser))
+        asyncio.run(_serve(config, paths, url, open_browser, port))
     except KeyboardInterrupt:  # pragma: no cover - gestito da uvicorn
         pass
     return 0
 
 
-async def _serve(config: Config, paths: Paths, url: str, open_browser: bool) -> None:
+async def _serve(
+    config: Config,
+    paths: Paths,
+    url: str,
+    open_browser: bool,
+    port: int | None = None,
+) -> None:
     services = build_hub(config, paths)
     gui_app = create_hub_app(services)
     control_app = create_control_app(services)
@@ -85,7 +91,7 @@ async def _serve(config: Config, paths: Paths, url: str, open_browser: bool) -> 
         uvicorn.Config(
             gui_app,
             host=config.network.gui_host,
-            port=int(config.network.gui_port),
+            port=int(port or config.network.gui_port),
             log_level="warning",
             access_log=False,
             lifespan="on",

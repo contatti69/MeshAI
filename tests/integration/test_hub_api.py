@@ -303,7 +303,7 @@ async def test_diag_ed_eventi(hub_api):
     events = (await hub_api.get("/api/events?limit=20")).json()["events"]
     assert events
     system = (await hub_api.get("/api/system")).json()
-    assert system["python"] and system["db_schema"] == 1
+    assert system["python"] and system["db_schema"] == 2
     logs = (await hub_api.get("/api/logs/tail?lines=10")).json()
     assert "lines" in logs
 

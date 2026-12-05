@@ -4,10 +4,10 @@ import {
 } from "./core.js";
 import { renderers, actions, renderStatsStrip } from "./views.js";
 
-const PAGES = ["home", "nodes", "network", "models", "chat", "jobs", "metrics", "settings", "diag", "federation"];
+const PAGES = ["home", "nodes", "network", "models", "chat", "agent", "jobs", "metrics", "settings", "diag", "federation"];
 const PAGE_TITLE_KEYS = {
   home: "nav.home", nodes: "nav.nodes", network: "nav.network", models: "nav.models",
-  chat: "nav.chat", jobs: "nav.jobs", metrics: "nav.metrics", settings: "nav.settings",
+  chat: "nav.chat", agent: "nav.agent", jobs: "nav.jobs", metrics: "nav.metrics", settings: "nav.settings",
   diag: "nav.diag", federation: "nav.federation",
 };
 
@@ -97,16 +97,43 @@ async function refreshPageData(page) {
         const first = state.models.installed[0] || state.models.catalog[0];
         state.chat.model = first?.id || "";
       }
+      const tab = state.modelTab || "catalog";
+      // il riepilogo dei repository serve sempre (conteggio nella tab)
+      state.repos = await api("/api/models/repos").catch(() => state.repos);
+      if (tab === "repos" || tab === "recommend") {
+        state.remote = await api(
+          `/api/models/remote?class_id=${encodeURIComponent(state.remoteClass || "local")}` +
+          `&q=${encodeURIComponent(state.remoteQuery || "")}&limit=160`,
+        ).catch(() => state.remote);
+        if (tab === "recommend") await refreshRecommendations();
+      }
     } else if (page === "chat") {
       if (!state.models.installed?.length) state.models = await api("/api/models");
       if (!state.chat.model) {
         const first = state.models.installed[0] || state.models.catalog[0];
         state.chat.model = first?.id || "";
       }
+    } else if (page === "agent") {
+      if (!state.models.installed?.length) state.models = await api("/api/models");
+      if (!state.agent.model) {
+        const first = state.models.installed[0] || state.models.catalog[0];
+        state.agent.model = first?.id || "";
+      }
+      try {
+        const info = await api("/api/agent/tools");
+        state.agent.toolsCatalog = info.tools || [];
+        state.agent.simulated = Boolean(info.simulated);
+        if (Array.isArray(info.models) && info.models.length && !state.agent.model) {
+          state.agent.model = info.models[0];
+        }
+      } catch (error) {
+        state.agent.toolsCatalog = [];
+      }
     } else if (page === "network") {
       await refreshAvailability();
     } else if (page === "settings") {
       state.settings = await api("/api/settings");
+      state.engine = state.settings.engine_install || state.engine;
     } else if (page === "diag") {
       state.diag = await api("/api/diag");
       state.logs = await api("/api/logs/tail?lines=80");
@@ -118,6 +145,19 @@ async function refreshPageData(page) {
   } catch (error) {
     toast(error.message, "error", error.remediation);
   }
+}
+
+async function refreshRecommendations() {
+  const classes = (state.status?.platform?.classes) || [];
+  const ids = ["local", ...classes.map((item) => item.id)];
+  const results = await Promise.all(
+    ids.map((id) => api(`/api/platform/recommend?class_id=${encodeURIComponent(id)}&limit=6`)
+      .catch(() => null)),
+  );
+  const mapped = {};
+  ids.forEach((id, index) => { if (results[index]) mapped[id] = results[index]; });
+  state.recommendations = mapped;
+  state.platformClasses = classes;
 }
 
 async function refreshAvailability() {
@@ -242,6 +282,15 @@ function afterRender() {
     const list = $("#chat-messages");
     if (list) list.scrollTop = list.scrollHeight;
   }
+  if (state.page === "agent") {
+    const list = $("#agent-scroll");
+    if (list) {
+      if (state.agent.follow !== false) list.scrollTop = list.scrollHeight;
+      list.onscroll = () => {
+        state.agent.follow = list.scrollTop + list.clientHeight >= list.scrollHeight - 48;
+      };
+    }
+  }
 }
 
 function onClick(event) {
@@ -270,8 +319,17 @@ function onSubmit(event) {
 function onKeydown(event) {
   if (event.key === "Enter" && !event.shiftKey && event.target.id === "chat-input") {
     event.preventDefault();
-    const handler = actions["chat:send"];
+    const handler = actions["chat-send"];
     if (handler) handler(document.getElementById("chat-send"), state);
+  }
+  if (event.key === "Enter" && !event.shiftKey && event.target.id === "agent-input") {
+    event.preventDefault();
+    const handler = actions["agent-send"];
+    if (handler) handler(document.getElementById("agent-send"), state);
+  }
+  if (event.key === "Escape" && state.page === "agent" && state.agent.running) {
+    const handler = actions["agent-stop"];
+    if (handler) handler(document.getElementById("agent-send"), state);
   }
 }
 

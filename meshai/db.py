@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _TABLE_STATEMENTS: list[str] = [
     """CREATE TABLE IF NOT EXISTS meta (
@@ -164,7 +164,52 @@ _TABLE_STATEMENTS: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_usage_at ON usage(at)",
 ]
 
-MIGRATIONS: list[tuple[int, list[str]]] = [(1, _TABLE_STATEMENTS)]
+MIGRATIONS: list[tuple[int, list[str]]] = [
+    (1, _TABLE_STATEMENTS),
+    (
+        2,
+        [
+            """CREATE TABLE IF NOT EXISTS engine_packs (
+                build_id TEXT PRIMARY KEY,
+                os TEXT,
+                arch TEXT,
+                variant TEXT,
+                version TEXT,
+                path TEXT,
+                sha256 TEXT,
+                state TEXT NOT NULL DEFAULT 'installed',
+                manifest_json TEXT NOT NULL DEFAULT '{}',
+                installed_at TEXT
+            )""",
+            """CREATE TABLE IF NOT EXISTS repo_sources (
+                id TEXT PRIMARY KEY,
+                author TEXT,
+                label TEXT,
+                state TEXT NOT NULL DEFAULT 'idle',
+                last_refresh TEXT,
+                last_error TEXT,
+                models_count INTEGER NOT NULL DEFAULT 0
+            )""",
+            """CREATE TABLE IF NOT EXISTS repo_models (
+                repo_id TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                url TEXT NOT NULL,
+                bytes INTEGER,
+                quant TEXT,
+                params_b REAL,
+                license TEXT,
+                downloads INTEGER,
+                likes INTEGER,
+                sha256 TEXT,
+                source_id TEXT,
+                fetched_at TEXT NOT NULL,
+                PRIMARY KEY (repo_id, file_path)
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_repo_models_bytes ON repo_models(bytes)",
+            "CREATE INDEX IF NOT EXISTS idx_repo_models_quant ON repo_models(quant)",
+        ],
+    ),
+]
 
 
 def utcnow_iso() -> str:

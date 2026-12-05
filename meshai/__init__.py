@@ -1,12 +1,15 @@
 """MeshAI - un'unica AI locale distribuita sui tuoi computer.
 
 Modalita' `lan` (default): hub + nodi accoppiati nella stessa rete fiduciaria,
-nessun contatto con Internet, nessuna telemetria, nessun account.
+nessuna telemetria, nessun account. Le uniche connessioni verso Internet sono il
+download verificato (sha256) del motore llama.cpp e l'elenco dei modelli dai
+repository pubblici; entrambe si disattivano in configurazione e nessun dato
+dell'utente viene inviato.
 """
 
 from __future__ import annotations
 
-__version__ = "0.2.10"
+__version__ = "0.3.0"
 #: Versione del protocollo di controllo hub<->nodo (cap. 8 del prompt di progetto).
 PROTOCOL_VERSION = 1
 #: Nome visibile del prodotto.

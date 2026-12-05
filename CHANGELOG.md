@@ -8,14 +8,78 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 > verificato** da ciò che è **pianificato**. Una voce nella sezione «Pianificato»
 > **non** è una funzione disponibile.
 >
-> Snapshot verificato il **2026-12-05 (release 0.2.5)**: nella package `meshai`
-> sono presenti **46 moduli** (dominio, hub, API `/v1` e `/api`, control plane,
+> Snapshot verificato il **2026-12-05 (release 0.3.0)**: nella package `meshai`
+> sono presenti **53 moduli** (dominio, hub, API `/v1` e `/api`, control plane,
 > agente nodo, CLI, motori, piattaforma, rete locale, scansione LAN, rete di
-> disponibilità, release/aggiornamenti, scorciatoie desktop), la GUI con
-> **10 pagine**, la cartella `tests/` con **248 test verdi**, `meshai/__main__.py`,
-> `packaging/` e i workflow CI.
+> disponibilità, release/aggiornamenti, scorciatoie desktop, repository GGUF,
+> profili di piattaforma e chat agentica), la GUI con **11 pagine**, la cartella
+> `tests/` con **290 test verdi**, `meshai/__main__.py`, `packaging/` e i
+> workflow CI.
 > **Non** sono stati eseguiti: spike M2, build PyInstaller, matrice T1–T6,
 > federazione.
+
+---
+
+## [0.3.0] — 2026-12-05
+
+**Primo avvio assistito: motore installato da solo, upgrade segnalati in Home,
+repository GGUF collegati, suggerimenti per categoria hardware con tok/s stimati,
+spazio dei modelli confermato dall'utente e chat agentica nella GUI.**
+
+- **Installazione del motore al primo avvio** (`engine/installer.py`, `hub.py`,
+  `app.py`): l'hub sceglie il pack pinnato per OS/arch, lo scarica con ripresa,
+  verifica lo **sha256 dell'archivio** (e dei binari dichiarati), lo estrae in
+  `<data>/engine/<build_id>/` e lo attiva senza bloccare la GUI; un errore non
+  corrompe l'installazione precedente (staging + sostituzione). La stessa
+  manutenzione gira sul nodo (`node_agent.py`), che senza `ggml-rpc-server` non
+  potrebbe partecipare ai job distribuiti.
+- **Controllo aggiornamenti a ogni avvio** (`engine/installer.py`): manifest
+  pinnato +, in modalità `upstream`, l'ultima build notturna ufficiale di
+  llama.cpp; il risultato è in `/api/status` → `engine_install` e la Home mostra
+  «nuova versione disponibile» con i pulsanti Aggiorna/Controlla. Il canale
+  (`pinned`/`upstream`), la variante (`auto`/`cpu`/`vulkan`/`cuda`/`metal`) e i
+  due interruttori sono in Impostazioni → Motore.
+- **Repository GGUF collegati** (`repocatalog.py`, `catalog/repos.json`,
+  `db.py` schema 2): sei sorgenti pubbliche (bartowski, unsloth,
+  lmstudio-community, ggml-org, MaziyarPanahi, Qwen); l'elenco è estratto
+  dall'API di Hugging Face **a ogni avvio** (`repositories.refresh_on_start`) e
+  su richiesta, salvato in `repo_models`/`repo_sources` e riproposto dalla cache
+  se la rete manca. Sono esclusi i file che non sono modelli completi (mmproj,
+  vision, audio, embedding, imatrix, MTP/draft, teste speculative, LoRA,
+  tokenizer, shard e file parziali).
+- **Categorie di piattaforma e tok/s stimati** (`platform_profile.py`,
+  `/api/platform`, `/api/models/remote`, `/api/platform/recommend`): sette
+  categorie (solo CPU, iGPU/Vulkan, GPU base/media/alta, Apple Silicon, box ARM)
+  con banda di memoria, VRAM e RAM dichiarate; la stima tok/s è
+  bandwidth-bound dichiarata (`source="estimate"`, assunzioni esposte) e i
+  suggerimenti scartano i modelli che non entrano in memoria o troppo piccoli per
+  essere utili. Nella pagina Modelli ci sono le schede «Repository» e
+  «Consigliati» per categoria, con download dal repository in un clic.
+- **Spazio di archiviazione confermato dall'utente** (`hub.apply_storage_setup`,
+  `/api/setup`, `/api/setup/storage`, Home): al primo avvio la Home propone la
+  cartella modelli e un limite pari all'80% dello spazio libero; alla conferma
+  la scelta è salvata in `[storage]` (`models_dir`, `max_gb`, `confirmed`) e ogni
+  download verifica anche il limite dichiarato, oltre allo spazio libero reale.
+- **Chat agentica** (`agent.py`, `api/engine.py`, `ui/agent.js`): nuova voce
+  **Agente** nel menu, con streaming SSE, passi, card dei tool espandibili,
+  risposta finale, Stop, scelta del modello e catalogo dei tool in sola lettura
+  (stato, motore, nodi, modelli, suggerimenti, piano, diagnosi, ricerca nei
+  repository). Il protocollo è JSON nel testo, quindi funziona anche con modelli
+  senza tool-calling nativo; con il motore simulato la chat è dichiarata
+  dimostrativa.
+- **Verifiche live 0.3.0**: installazione reale del pack
+  `b12977-win-x64-vulkan` (38.599.391 byte, sha256 `7eb25d…` verificato) su
+  Windows con passaggio a `llamacpp`; aggiornamento simulato b12000 → b12977
+  rilevato e applicato; estrazione Hugging Face reale con **196 file GGUF** da 6
+  sorgenti e stime tok/s per GTX 1060 6 GB; flusso di conferma dello spazio
+  provato dalla GUI con Playwright; **290 test verdi**.
+- **Correzioni**: `meshai start --port` ora avvia davvero la GUI sulla porta
+  indicata (prima controllava quella porta ma ne apriva un'altra); i file
+  `pack.json`/manifest con BOM UTF-8 vengono letti correttamente; le stringhe
+  it/en nuove avevano caratteri corrotti (`Ã¨`, `â€¦`) e sono state corrette.
+- **Limiti dichiarati**: le stime tok/s non sono misure; i download dei modelli
+  dai repository richiedono licenza e conferma; il canale `upstream` installa
+  build ufficiali non pinnate nel manifest dell'app.
 
 ---
 

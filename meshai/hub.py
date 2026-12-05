@@ -22,6 +22,8 @@ from typing import Any
 from . import APP_NAME, PROTOCOL_VERSION, __version__
 from .config import Config, effective_engine_dir, effective_models_dir, save_config
 from .db import Database, utcnow_iso
+from .engine import get_engine
+from .engine.installer import EngineInstaller
 from .engine.packs import detect_engine, installed_packs, verify_pack
 from .errors import MeshError
 from .hardware import build_manifest
@@ -33,7 +35,9 @@ from .models_store import ModelStore
 from .pairing import PairingManager
 from .paths import Paths, resolve_paths
 from .platform import is_loopback, private_ip, resolve_bind_host, run_command
+from .platform_profile import classify_manifest, disk_usage, platform_classes, recommend
 from .registry import NodeRegistry
+from .repocatalog import RepoCatalog
 from .secrets import SecretStore
 from .transport import NodeClient
 from .updates import ReleaseStore, is_newer, update_notice
@@ -44,6 +48,8 @@ logger = get_logger("meshai.hub")
 LOCAL_NODE_ID = "local-hub"
 #: attesa minima fra due tentativi di auto-accoppiamento verso lo stesso nodo
 AUTO_PAIR_COOLDOWN_S = 60.0
+#: variabile d'ambiente per disattivare download/refresh di rete all'avvio (test/smoke)
+NO_AUTO_NET_ENV = "MESHAI_DISABLE_AUTO_ENGINE"
 
 
 def resolve_binds(config: Config) -> dict[str, str]:
@@ -93,6 +99,16 @@ class HubServices:
     releases: Any = None
     #: elezione hub attivo/riserva (failover.py) e task che la aggiorna
     election: Any = None
+    #: installazione/aggiornamento del motore (engine/installer.py)
+    engine_installer: Any = None
+    #: repository GGUF pubblici (repocatalog.py)
+    repos: Any = None
+    #: chat agentica (agent.py)
+    agent: Any = None
+    #: task di refresh manuale dei repository
+    repo_task: Any = None
+    #: task di manutenzione avviati dal lifespan (rete motore/repository)
+    _maintenance_tasks: list[Any] = field(default_factory=list)
     _failover_task: Any = None
     _probe_done: bool = False
     #: ultimo tentativo di auto-accoppiamento per nodo (host -> monotonic)
@@ -182,6 +198,10 @@ class HubServices:
             "failover": self.failover_view(),
             "totals": self.cluster_totals(),
             "release": self.release_summary(),
+            "engine_install": self.engine_install_summary(),
+            "setup": self.setup_summary(),
+            "platform": {"local": self.local_platform().public(self.config.app.language)},
+            "repos": self.repos_summary(),
             "warnings": warnings,
             "paths": {
                 "data_dir": str(self.paths.data_dir),
@@ -238,6 +258,290 @@ class HubServices:
         save_config(self.config, self.paths)
         self.first_run = False
 
+    # -- motore, piattaforma, primo avvio ------------------------------------
+    def engine_view(self) -> dict[str, Any]:
+        """Stato completo del motore: installato, aggiornamenti, download in corso."""
+        if self.engine_installer is None:  # pragma: no cover - difensivo
+            return {
+                "engine_dir": str(effective_engine_dir(self.config, self.paths)),
+                "installed": None,
+                "state": {"state": "idle", "progress": 0.0},
+                "engine": self.engine_info.model_dump(),
+                "notes": ["installer non inizializzato"],
+            }
+        view = self.engine_installer.status()
+        view["engine"] = self.engine_info.model_dump()
+        return view
+
+    def engine_install_summary(self) -> dict[str, Any]:
+        if self.engine_installer is None:  # pragma: no cover - difensivo
+            return {"state": {"state": "idle"}, "update_available": False}
+        status = self.engine_installer.status()
+        return {
+            "state": status.get("state"),
+            "busy": status.get("busy"),
+            "installed_version": status.get("installed_version"),
+            "latest_version": status.get("latest_version"),
+            "pinned_latest": (status.get("check") or {}).get("pinned_latest"),
+            "upstream_latest": (status.get("check") or {}).get("upstream_latest"),
+            "update_available": status.get("update_available"),
+            "channel": status.get("channel"),
+            "notes": status.get("notes") or [],
+            "engine_dir": status.get("engine_dir"),
+        }
+
+    def refresh_engine_backend(self) -> EngineInfo:
+        """Rilegge il motore da disco dopo un'installazione e aggiorna i servizi."""
+        info = detect_engine(self.config)
+        self.engine_info = info
+        try:
+            backend = get_engine(self.config, self.paths, info)
+            info = backend.detect() if hasattr(backend, "detect") else info
+            self.jobs.engine = backend
+            self.jobs.engine_info = info
+            self.engine_info = info
+        except Exception:  # pragma: no cover - difensivo
+            logger.exception("refresh del backend del motore fallito")
+        self.models.engine_id = self.engine_info.id
+        try:
+            existing = self.registry.get(self.local_node_id)
+            name = existing.name or f"hub ({socket.gethostname()})"
+            manifest = build_manifest(self.local_node_id, self.config, name=name, engine=self.engine_info)
+            manifest.http_port = None
+            self.registry.ensure_local_node(manifest)
+        except Exception:  # pragma: no cover - il manifest locale non e' critico
+            logger.debug("manifest del nodo locale non aggiornato", exc_info=True)
+        self.db.add_event(
+            "engine_refreshed",
+            {
+                "engine": self.engine_info.id,
+                "build": self.engine_info.build_id,
+                "available": self.engine_info.available,
+            },
+        )
+        return self.engine_info
+
+    def local_engine_manifest(self) -> Any:
+        try:
+            node = self.registry.get(self.local_node_id)
+            if node.manifest is not None:
+                return node.manifest
+        except Exception:  # pragma: no cover - nodo locale assente
+            pass
+        return build_manifest(self.local_node_id, self.config, engine=self.engine_info)
+
+    def local_platform(self) -> Any:
+        return classify_manifest(self.local_engine_manifest())
+
+    def platform_summary(self) -> dict[str, Any]:
+        profile = self.local_platform()
+        lang = self.config.app.language
+        return {
+            "local": profile.public(lang),
+            "classes": platform_classes(lang),
+            "source": "detected+estimate",
+        }
+
+    def setup_summary(self) -> dict[str, Any]:
+        """Stato del primo avvio: motore, cartella modelli e spazio dichiarato."""
+        storage = self.config.storage
+        models_dir = effective_models_dir(self.config, self.paths)
+        usage = disk_usage(models_dir)
+        free_gb = (usage or {}).get("free_gb")
+        return {
+            "first_run": bool(self.first_run),
+            "storage_confirmed": bool(storage.confirmed),
+            "models_dir": str(models_dir),
+            "max_gb": float(storage.max_gb),
+            "free_gb": free_gb,
+            "total_gb": (usage or {}).get("total_gb"),
+            "suggested_max_gb": round(float(free_gb) * 0.8, 1) if free_gb else None,
+            "engine_ready": bool(self.engine_info.available and self.engine_info.id != "mock"),
+            "needs_setup": not bool(storage.confirmed),
+        }
+
+    def apply_storage_setup(
+        self,
+        *,
+        models_dir: str,
+        max_gb: float,
+        confirm: bool = True,
+    ) -> dict[str, Any]:
+        """Conferma (chiedendo all'utente) cartella e spazio dei modelli."""
+        target = (
+            Path(models_dir).expanduser().resolve()
+            if str(models_dir or "").strip()
+            else effective_models_dir(self.config, self.paths)
+        )
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            probe = target / ".meshai-write-test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+        except OSError as exc:
+            raise MeshError(
+                "E_VALIDATION",
+                detail=f"cartella modelli non utilizzabile ({target}): {exc}",
+            ) from exc
+        if float(max_gb) < 0:
+            raise MeshError("E_VALIDATION", detail="storage.max_gb non puo' essere negativo")
+        usage = disk_usage(target) or {}
+        free_gb = usage.get("free_gb")
+        warnings: list[str] = []
+        if free_gb is not None and float(max_gb) > float(free_gb):
+            warnings.append(
+                f"limite dichiarato {max_gb} GB maggiore dello spazio libero ({free_gb} GB)"
+            )
+        self.config.storage.models_dir = str(target)
+        self.config.storage.max_gb = float(max_gb)
+        self.config.storage.confirmed = bool(confirm)
+        save_config(self.config, self.paths)
+        self.db.add_event(
+            "storage_configured",
+            {"models_dir": str(target), "max_gb": float(max_gb), "confirmed": bool(confirm)},
+        )
+        view = self.setup_summary()
+        view["warnings"] = warnings
+        return view
+
+    def repos_view(self) -> dict[str, Any]:
+        if self.repos is None:  # pragma: no cover - difensivo
+            return {"enabled": False, "models": 0, "sources": [], "last_refresh": None}
+        summary = self.repos.summary()
+        summary["language"] = self.config.app.language
+        return summary
+
+    def repos_summary(self) -> dict[str, Any]:
+        if self.repos is None:  # pragma: no cover - difensivo
+            return {"enabled": False, "models": 0, "stale": False, "refreshing": False}
+        return {
+            "enabled": bool(self.config.repositories.enabled),
+            "models": self.repos.count(),
+            "last_refresh": self.repos.last_refresh(),
+            "stale": self.repos.needs_refresh(),
+            "refreshing": self.repos.is_refreshing(),
+        }
+
+    def remote_models_view(
+        self,
+        *,
+        class_id: str | None = None,
+        source: str | None = None,
+        quant: str | None = None,
+        query: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Modelli dai repository con tok/s stimati per la piattaforma scelta."""
+        from .platform_profile import representative_profile
+
+        lang = self.config.app.language
+        if not class_id or class_id == "local":
+            profile = self.local_platform()
+        else:
+            profile = representative_profile(class_id)
+        rows = self.repos.models(source=source, quant=quant, query=query, limit=limit) if self.repos else []
+        from .platform_profile import estimate_tok_s
+
+        enriched = []
+        for row in rows:
+            estimate = estimate_tok_s(row.get("bytes"), row.get("quant"), profile)
+            item = dict(row)
+            item.update(estimate)
+            # `source` del modello (hf-api) e `estimate_source` della stima sono
+            # due cose diverse: la stima non deve riscrivere la provenienza
+            item["source"] = row.get("source") or "hf-api"
+            item["estimate_source"] = estimate.get("source") or "estimate"
+            # i parametri dichiarati nel nome del file valgono piu' della stima
+            # ricavata da dimensione/quantizzazione (che sbaglia i file parziali)
+            if row.get("params_b"):
+                item["params_b"] = row["params_b"]
+            enriched.append(item)
+        enriched.sort(key=lambda item: item.get("tok_s") or 0, reverse=True)
+        return {
+            "profile": profile.public(lang),
+            "class_id": profile.class_id,
+            "models": enriched,
+            "count": len(enriched),
+            "cache": self.repos_summary(),
+        }
+
+    def recommended_models(self, *, class_id: str | None = None, limit: int = 6) -> dict[str, Any]:
+        """Suggerimento: migliori modelli per categoria in base ai tok/s stimati."""
+        from .platform_profile import representative_profile
+
+        lang = self.config.app.language
+        profile = self.local_platform() if not class_id or class_id == "local" else representative_profile(class_id)
+        rows = self.repos.models(limit=300) if self.repos else []
+        # includi anche il catalogo curato (se i repository sono vuoti/offline)
+        for entry in self.models.catalog():
+            rows.append(
+                {
+                    "id": entry.id,
+                    "name": entry.name,
+                    "bytes": entry.bytes,
+                    "quant": entry.quant,
+                    "license": entry.license,
+                    "source": "catalog",
+                }
+            )
+        result = recommend(rows, profile, limit=limit)
+        return {"profile": profile.public(lang), "class_id": profile.class_id, "models": result}
+
+    # -- manutenzione di rete all'avvio -------------------------------------
+    def start_background_tasks(self) -> list[Any]:
+        """Avvia (in background) installazione motore e refresh repository."""
+        tasks: list[Any] = []
+        if os.environ.get(NO_AUTO_NET_ENV) == "1":
+            logger.info("manutenzione di rete saltata (%s=1)", NO_AUTO_NET_ENV)
+            return tasks
+        if self.engine_installer is not None and (
+            self.config.engine.auto_install or self.config.engine.update_check
+        ):
+            tasks.append(
+                asyncio.create_task(self.engine_maintenance(), name="meshai-engine-maintenance")
+            )
+        if self.repos is not None and self.config.repositories.enabled:
+            tasks.append(
+                asyncio.create_task(self.repos_maintenance(), name="meshai-repos-refresh")
+            )
+        self._maintenance_tasks = tasks
+        return tasks
+
+    async def engine_maintenance(self) -> None:
+        if self.engine_installer is None:  # pragma: no cover
+            return
+        try:
+            await self.engine_installer.ensure_async()
+            info = self.engine_info
+            if info.available and info.id != "mock":
+                self.refresh_engine_backend()
+            elif self.engine_installer.current() is not None:
+                self.refresh_engine_backend()
+        except Exception:  # pragma: no cover - non blocca l'avvio dell'hub
+            logger.exception("manutenzione del motore fallita")
+
+    async def repos_maintenance(self) -> None:
+        if self.repos is None:  # pragma: no cover
+            return
+        try:
+            # a ogni avvio (se `refresh_on_start`) oppure quando la cache e' scaduta
+            if self.repos.needs_refresh() or self.config.repositories.refresh_on_start:
+                summary = await asyncio.to_thread(self.repos.refresh)
+                logger.info(
+                    "repository GGUF aggiornati",
+                    extra={"models": summary.get("models"), "errors": len(summary.get("errors") or [])},
+                )
+        except Exception:  # pragma: no cover - offline non blocca l'app
+            logger.warning("refresh dei repository non riuscito (offline?)", exc_info=True)
+
+    def cancel_background_tasks(self) -> None:
+        for task in getattr(self, "_maintenance_tasks", []):
+            try:
+                task.cancel()
+            except Exception:  # pragma: no cover
+                pass
+        self._maintenance_tasks = []
+
     # -- impostazioni ---------------------------------------------------------
     def settings_view(self) -> dict[str, Any]:
         return {
@@ -250,6 +554,9 @@ class HubServices:
             },
             "binds": self.binds,
             "engine": self.engine_info.model_dump(),
+            "engine_install": self.engine_install_summary(),
+            "setup": self.setup_summary(),
+            "repositories": self.repos_view(),
             "federation_implemented": False,
         }
 
@@ -263,6 +570,11 @@ class HubServices:
         merged = _deep_merge(current, payload or {})
         if isinstance(merged.get("federation"), dict):
             merged["federation"]["enabled"] = False  # Parte II non implementata
+        # cambiare la cartella modelli dalle Impostazioni vale come conferma esplicita
+        old_models_dir = (current.get("storage") or {}).get("models_dir") or ""
+        new_models_dir = (merged.get("storage") or {}).get("models_dir") or ""
+        if isinstance(merged.get("storage"), dict) and str(new_models_dir) != str(old_models_dir):
+            merged["storage"]["confirmed"] = True
         from .config import Config as ConfigModel
 
         try:
@@ -300,6 +612,19 @@ class HubServices:
         self.config = new_config
         # il pairing deve vedere subito le nuove impostazioni (auto/codice)
         self.pairing.config = new_config
+        if self.engine_installer is not None:
+            self.engine_installer.config = new_config
+        if self.repos is not None:
+            self.repos.config = new_config
+            self.repos.section = new_config.repositories
+        if self.agent is not None:
+            self.agent.config = new_config
+        engine_changed = any(
+            old.get("engine", {}).get(field_name) != new_dump.get("engine", {}).get(field_name)
+            for field_name in ("backend", "engine_dir", "variant")
+        )
+        if engine_changed:
+            self.refresh_engine_backend()
         self.db.add_event("settings_updated", {"restart_required": restart})
         if new_config.federation.enabled:
             self.db.execute(
@@ -1345,7 +1670,7 @@ def build_hub(
     reconciled = jobs.reconcile_startup()
     registry.mark_all_offline_on_startup()
     db.add_event("hub_reconciled", {"jobs_failed": reconciled})
-    return HubServices(
+    services = HubServices(
         config=config,
         paths=paths,
         db=db,
@@ -1362,6 +1687,17 @@ def build_hub(
         local_node_id=LOCAL_NODE_ID,
         releases=releases,
     )
+    services.engine_installer = EngineInstaller(
+        config,
+        paths,
+        db,
+        on_installed=services.refresh_engine_backend,
+    )
+    services.repos = RepoCatalog(config, db)
+    from .agent import AgentService
+
+    services.agent = AgentService(services)
+    return services
 
 
 def _load_config(paths: Paths) -> Config:

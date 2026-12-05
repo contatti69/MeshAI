@@ -6,24 +6,29 @@ una GUI web locale e un'API compatibile OpenAI, i **nodi** accoppiati eseguono
 parte del modello. Nessun cloud, nessun account, nessuna telemetria.
 
 - **Local-first**: dopo il download dei modelli funziona offline; l'unica rete
-  usata è quella locale tra i tuoi computer.
+  usata è quella locale tra i tuoi computer. Le uniche eccezioni, dichiarate e
+  disattivabili, sono il **download verificato del motore** e l'**elenco dei
+  modelli dai repository pubblici** al primo avvio (nessun dato dell'utente viene
+  inviato).
 - **Niente da configurare**: i nodi MeshAI dello stesso PC o della stessa LAN si
   autenticano da soli, **senza codice**; il codice a 8 cifre + QR serve solo ai
   collegamenti remoti (web, Internet, VPN).
 - **Una sola AI**: chi usa la chat o l'API non deve sapere su quante macchine
   sta girando il modello.
 
-> ⚠️ **Stato (snapshot 2026-12-05, release 0.2.5)**: la **Parte I — Core LAN è
+> ⚠️ **Stato (snapshot 2026-12-05, release 0.3.0)**: la **Parte I — Core LAN è
 > completa e verificata a livello di codice e di test**. Esistono hub, API `/v1`
-> e `/api`, control plane, agente nodo, CLI, GUI con 10 pagine (incluse la
+> e `/api`, control plane, agente nodo, CLI, GUI con **11 pagine** (incluse la
 > **scansione della rete locale**, la **rete di disponibilità**, le **release in
-> LAN con aggiornamento automatico dei nodi** e l'**autenticazione automatica dei
-> nodi locali senza codice**), **avvio automatico all'accesso e
-> icona sul desktop**, copia locale delle release sul PC, packaging e
-> **248 test verdi**. **Non** sono stati
-> eseguiti: spike M2 su hardware reale, build PyInstaller/installer, matrice
-> T1–T6 su due macchine, federazione (Parte II). Senza engine pack il motore è
-> `mock` (simulato, `source=simulated`). Questo documento è uno snapshot: vedi
+> LAN con aggiornamento automatico dei nodi**, l'**autenticazione automatica dei
+> nodi locali senza codice** e la **chat agentica**), **avvio automatico
+> all'accesso e icona sul desktop**, copia locale delle release sul PC, **motore
+> installato e aggiornato da solo**, **repository GGUF collegati**,
+> **suggerimenti per categoria hardware con tok/s stimati**, packaging e
+> **290 test verdi**. **Non** sono stati eseguiti: spike M2 con pesi reali,
+> build PyInstaller/installer, matrice T1–T6 su due macchine, federazione
+> (Parte II). Senza engine pack il motore è `mock` (simulato,
+> `source=simulated`). Questo documento è uno snapshot: vedi
 > [Stato reale](#stato-reale-del-progetto).
 
 ---
@@ -31,11 +36,13 @@ parte del modello. Nessun cloud, nessun account, nessuna telemetria.
 ## Stato reale del progetto
 
 Verificato leggendo il repository e la suite (snapshot del **2026-12-05**).
-Sono presenti **46 moduli Python** nella package `meshai` (dominio, hub, API,
-agente nodo, CLI, motori, piattaforma, rete locale e disponibilità), la GUI in
+Sono presenti **53 moduli Python** nella package `meshai` (dominio, hub, API,
+agente nodo, CLI, motori, installazione del motore, piattaforma, rete locale e
+disponibilità, repository GGUF e chat agentica), la GUI in
 `meshai/ui/` (`index.html`,
-`app.css`, `app.js`, `core.js`, `views.js`, `i18n/it.json`, `i18n/en.json`), due
-file dati (`catalog/models.json`, `engine/engine-packs.json`), la cartella
+`app.css`, `app.js`, `core.js`, `views.js`, `agent.js`, `i18n/it.json`,
+`i18n/en.json`), tre file dati (`catalog/models.json`, `catalog/repos.json`,
+`engine/engine-packs.json`), la cartella
 `tests/`, `scripts/`, `packaging/`, `.github/workflows/`, `pyproject.toml` e
 questa documentazione.
 
@@ -43,13 +50,13 @@ questa documentazione.
 
 | Componente | File | Cosa c'è davvero |
 |---|---|---|
-| Metadati e protocollo | `meshai/__init__.py` | `__version__ = "0.2.5"`, `PROTOCOL_VERSION = 1`, `APP_NAME`, `APP_ID` |
+| Metadati e protocollo | `meshai/__init__.py` | `__version__ = "0.3.0"`, `PROTOCOL_VERSION = 1`, `APP_NAME`, `APP_ID` |
 | Avvio `python -m meshai` | `meshai/__main__.py` | entry point che inoltra alla CLI: `python -m meshai start\|node\|version\|…` |
-| Errori tipizzati | `errors.py` | **43 codici `E_*`** con testo it/en, rimedio copiabile, `http_status`, `retryable` |
+| Errori tipizzati | `errors.py` | **49 codici `E_*`** con testo it/en, rimedio copiabile, `http_status`, `retryable` |
 | Percorsi per OS | `paths.py` | Windows/Linux/macOS, override `MESHAI_HOME`/`MESHAI_CONFIG`/`MESHAI_MODELS`, scritture atomiche, `0600` |
-| Configurazione | `config.py` | schema TOML validato (sezioni `app`, `network`, `engine`, `storage`, `sharing`, `pairing`, `federation`), default, backup `config.bak-<ts>`, reset, migrazione |
+| Configurazione | `config.py` | schema TOML validato (sezioni `app`, `network`, `engine`, `storage`, `repositories`, `sharing`, `pairing`, `federation`), default, backup `config.bak-<ts>`, reset, migrazione |
 | Schemi dati | `models.py` | pydantic v2: manifest nodo, modelli GGUF, piano, job, misure, bench, pairing |
-| Database | `db.py` | SQLite `schema_version = 1`, 13 tabelle + indici, WAL, migrazioni idempotenti, eventi, retention |
+| Database | `db.py` | SQLite `schema_version = 2`, **16 tabelle** + indici, WAL, migrazioni idempotenti, eventi, retention |
 | Pairing | `pairing.py`, `localnet.py` | **automatico in locale** (loopback/stessa /24, PSK subito, nodo approvato, nessun codice); **codice 8 cifre solo per il remoto** (TTL configurabile 300 s, max 5 tentativi, monouso), PSK 32 byte, SAS 6 cifre, QR SVG, impronta hub, approvazione/revoca |
 | Segreti | `secrets.py` | chiave locale `data/secret.key` (`0600`) + cifratura Fernet delle PSK nel DB |
 | Control plane (client) | `transport.py` | `NodeClient` (hub→nodo) e `HubControlClient` (nodo→hub), PSK Bearer, retry, mappatura errori remoti |
@@ -70,15 +77,19 @@ questa documentazione.
 | Avvio e icona | `platform/shortcuts.py` | icona `.ico` generata, scorciatoia desktop `.lnk`/`.desktop`/`.command`, fallback Startup, `meshai install/uninstall` |
 | Logging | `logging_setup.py` | JSON lines con redazione di token/segreti |
 | Motori | `engine/base.py`, `llamacpp.py`, `rpc.py`, `packs.py`, `mock.py` | interfaccia `EngineBackend`/`EngineSession`, launcher llama.cpp, supervisore `rpc-server`, engine pack, **motore `mock` simulato** dichiarato |
-| Avvio applicazione | `app.py` | due server uvicorn sullo stesso loop: GUI/API `127.0.0.1:8788` e control plane `:8789`; rifiuta un secondo hub |
-| API client | `api/app.py`, `openai.py`, `internal.py` | `/v1` (models, chat/completions SSE, completions, embeddings, health), `/api` (status, pairing e auto-pair, nodi, scansione rete, disponibilità, release, modelli, piano, job, bench, metrics, diag, events, reports, settings, logs, system) |
+| Installazione del motore | `engine/installer.py`, `engine/engine-packs.json` | al primo avvio scarica il pack pinnato per OS/arch con ripresa, verifica **sha256 dell'archivio e dei binari**, estrae in `<data>/engine/<build_id>/`, attiva con staging + sostituzione; controllo aggiornamenti a ogni avvio (manifest + build notturna upstream) |
+| Repository GGUF | `repocatalog.py`, `catalog/repos.json` | sei sorgenti pubbliche (bartowski, unsloth, lmstudio-community, ggml-org, MaziyarPanahi, Qwen), estrazione dall'API Hugging Face a ogni avvio e su richiesta, cache SQLite, esclusione di file non-modello (mmproj, imatrix, MTP, teste speculative, LoRA, shard) |
+| Categorie di piattaforma | `platform_profile.py` | sette categorie di harness (solo CPU, iGPU, GPU base/media/alta, Apple Silicon, box ARM), banda/VRAM/RAM dichiarate, **stima tok/s bandwidth-bound** con assunzioni esposte e ordinamento dei suggerimenti |
+| Chat agentica | `agent.py`, `api/engine.py`, `ui/agent.js` | loop con tool in sola lettura (stato, motore, nodi, modelli, suggerimenti, piano, diagnosi, ricerca repository), streaming SSE, passi e card dei tool espandibili, Stop, protocollo JSON nel testo (nessun tool-calling nativo richiesto) |
+| Avvio applicazione | `app.py` | due server uvicorn sullo stesso loop: GUI/API `127.0.0.1:8788` e control plane `:8789`; rifiuta un secondo hub; manutenzione del motore e dei repository in background |
+| API client | `api/app.py`, `openai.py`, `internal.py`, `engine.py` | `/v1` (models, chat/completions SSE, completions, embeddings, health), `/api` (status, pairing e auto-pair, nodi, scansione rete, disponibilità, release, modelli, piano, job, bench, metrics, diag, events, reports, settings, logs, system) più `/api/engine`, `/api/setup`, `/api/setup/storage`, `/api/platform`, `/api/platform/recommend`, `/api/models/repos`, `/api/models/repos/refresh`, `/api/models/remote`, `/api/models/remote/import`, `/api/agent/tools`, `/api/agent/chat` |
 | CLI | `cli/main.py` | `version`, `start`, `node` (auto-auth all'avvio), `pair` (automatico in locale, `--code` per il remoto), `status`, `models`, `plan`, `chat`, `jobs`, `bench`, `diag`, `scan`, `release`, `update`, `install`, `uninstall`, `service` |
-| GUI | `meshai/ui/` | 10 pagine (Home, Nodi, Rete, Modelli, Chat, Job, Misure, Impostazioni, Diagnosi, Federazione), i18n it/en, tema chiaro/scuro, nessuna risorsa esterna; barra superiore con il nome del nodo locale |
-| Test | `tests/` | **248 test**: 164 unit, 59 integrazione, 21 sicurezza, 4 e2e (incluso lo smoke reale hub+nodo) |
+| GUI | `meshai/ui/` | **11 pagine** (Home, Nodi, Rete, Modelli, Chat, **Agente**, Job, Misure, Impostazioni, Diagnosi, Federazione), i18n it/en, tema chiaro/scuro, nessuna risorsa esterna; Home con primo avvio, stato del motore, aggiornamenti, piattaforma e repository |
+| Test | `tests/` | **290 test**: 191 unit, 66 integrazione, 21 sicurezza, 4 e2e, 8 failover |
 | Script | `scripts/` | `smoke_local.py` (E2E reale), `soak.py`, `release_check.py`, `build_all.ps1`, `build_all.sh` |
 | Packaging | `packaging/` | spec PyInstaller hub/node, Inno Setup, portable, Linux desktop/systemd/AppImage/deb, macOS plist/dmg |
 | CI | `.github/workflows/` | `ci.yml`, `e2e.yml`, `release.yml` |
-| Evidenze UI | `docs/evidence/` | screenshot delle 10 pagine, `cdp_*.png` dalla verifica CDP, log pytest/smoke e transcript `cdp_ui_check_2026-12-05.txt` |
+| Evidenze UI | `docs/evidence/` | screenshot delle 11 pagine, `cdp_*.png` dalla verifica CDP, log pytest/smoke e transcript `cdp_ui_check_2026-12-05.txt` |
 
 ### Assente o non verificato (dichiarato)
 
@@ -102,13 +113,14 @@ questa documentazione.
 | **M0** — Scheletro, config, DB, CLI, GUI minima | **completata lato codice e test**; build smoke **non eseguita** |
 | **M1** — Pairing, nodo, manifest, heartbeat, revoca | **completata e verificata in loopback** (smoke + test); non su due PC fisici |
 | **M2** — Spike engine cross-platform | **non eseguita (bloccante)**: backend implementato, mai provato con binari/pesi reali |
-| **M3** — Catalogo, download, import, stime, pagina Modelli | **completata lato codice e test**; download di rete reale non eseguito qui |
-| **M4** — llama.cpp, job single + PP, chat `/v1`, monitor | **completata con motore mock e nodi finti**; non su hardware reale |
+| **M3** — Catalogo, download, import, stime, pagina Modelli | **completata lato codice e test**; download di rete reale non eseguito qui (solo l'elenco dai repository) |
+| **M4** — llama.cpp, job single + PP, chat `/v1`, monitor | **completata con motore mock e nodi finti**; engine pack installato e verificato, **inferenza con pesi reali non eseguita** |
 | **M5** — Watchdog, lease, degrado, riconciliazione | **completata e coperta da 8 test di resilienza**; quote/priorità assenti |
 | **M6** — Misure, bench, storico, export | **completata e testata**; valori reali assenti (mock `simulated`) |
-| **M7** — UI 10 pagine, i18n, accessibilità | **completata e verificata in browser headless**; tray non implementato |
+| **M7** — UI 11 pagine, i18n, accessibilità | **completata e verificata in browser headless** (11 pagine, agente incluso); tray non implementato |
 | **M8** — Servizi, packaging 3 OS, CI | **parziale**: script/spec/workflow presenti, **nessuna build prodotta** |
 | **M9** — TP/replica, quote, TLS, hardening, release | **parziale (solo documentazione)**; TP/replica/TLS/tray non implementati |
+| **M10** — Motore auto-install, repository GGUF, tok/s stimati, spazio confermato, chat agentica (0.3.0) | **completata e verificata**: installazione reale del pack `b12977-win-x64-vulkan`, estrazione reale da Hugging Face (196 file), conferma dello spazio e agente provati in browser headless |
 
 **Conseguenze pratiche oggi**
 
@@ -120,9 +132,12 @@ questa documentazione.
 - L'agente nodo espone `/node/*`; il pairing HTTP è collegato a `pairing.py` e
   provato end-to-end dallo smoke.
 - **La suite è eseguibile e verde**: `.venv\Scripts\python.exe -m pytest tests -q`
-  → `248 passed` (Windows, Python 3.13.2, motore mock).
-- **Spike M2 non eseguita**: nessun tok/s, TTFT o comportamento cross-OS è stato
-  misurato; senza engine pack il motore è `mock` e le misure sono simulate.
+  → `290 passed` (Windows, Python 3.13.2, motore mock).
+- **Motore installato davvero**: al primo avvio l'hub ha scaricato e verificato
+  il pack `b12977-win-x64-vulkan` (38.599.391 byte, sha256 `7eb25d…`) e è
+  passato da `mock` a `llamacpp`; gli aggiornamenti sono controllati a ogni avvio.
+- **Spike M2 non eseguita**: nessuna inferenza con pesi reali, nessun tok/s o
+  TTFT misurato; le stime tok/s della GUI sono dichiarate `source="estimate"`.
 - **Nessuna build prodotta**: `packaging/` è completo ma non è stato lanciato
   PyInstaller/Inno Setup/AppImage/DMG.
 
@@ -130,13 +145,13 @@ Verifiche possibili subito (nessun server, nessuna GPU):
 
 ```bash
 python -m meshai version
-# → MeshAI 0.2.5 (protocollo 1)
+# → MeshAI 0.3.0 (protocollo 1)
 
 python -c "import meshai; print(meshai.__version__, meshai.PROTOCOL_VERSION)"
-# → 0.2.5 1
+# → 0.3.0 1
 
 python -c "from meshai.errors import all_error_codes; print(len(list(all_error_codes())))"
-# → 43
+# → 49
 
 python -c "from meshai.config import default_config; c=default_config(); print(c.network.gui_host, c.network.gui_port, c.network.control_port, c.engine.backend, c.federation.enabled)"
 # → 127.0.0.1 8788 8789 auto False
@@ -146,6 +161,15 @@ python -c "from meshai.paths import resolve_paths; print(resolve_paths().db_file
 
 python -c "from meshai.engine.mock import MockEngine; print(MockEngine().detect().build_id)"
 # → mock-0.1.0
+
+python -c "from meshai.platform_profile import platform_classes; print(len(platform_classes()))"
+# → 7 categorie di harness
+
+python -c "from meshai.repocatalog import load_default_sources; print(len(load_default_sources()))"
+# → 6 repository GGUF collegati
+
+python -c "from meshai.engine.installer import load_manifest; print(len(load_manifest()['packs']), 'engine pack pinnati')"
+# → 8 engine pack pinnati
 ```
 
 ---
@@ -182,6 +206,51 @@ Flusso implementato (M0–M8):
    eseguita su hardware reale: in sua assenza si usa il motore `mock`);
 6. la pagina Job mostra stage, tok/s, TTFT, VRAM per nodo; `Stop` libera VRAM,
    processi e porte su tutte le macchine.
+
+### Primo avvio, motore e repository (0.3.0)
+
+All'avvio l'hub fa tre cose in background, senza bloccare la GUI, e le mostra in
+Home:
+
+1. **motore** — se manca un engine pack, scarica quello pinnato per OS/arch
+   (`engine/installer.py`), verifica lo sha256 dell'archivio e dei binari
+   dichiarati, estrae in `<data>/engine/<build_id>/` e passa da `mock` a
+   `llamacpp`; a ogni avvio controlla se esiste una versione più recente
+   (manifest pinnato e, con `engine.channel = "upstream"`, l'ultima build
+   notturna ufficiale) e la Home mostra «nuova versione disponibile» con
+   `Aggiorna`/`Controlla`. Canale, variante (`auto`/`cpu`/`vulkan`/`cuda`/`metal`)
+   e i due interruttori sono in Impostazioni → Motore. **Nessun binario senza
+   sha256 viene eseguito**.
+2. **repository GGUF** — l'elenco dei modelli compatibili viene estratto dalle sei
+   sorgenti pubbliche di `catalog/repos.json` (bartowski, unsloth,
+   lmstudio-community, ggml-org, MaziyarPanahi, Qwen) a ogni avvio
+   (`repositories.refresh_on_start`) e su richiesta, e resta in cache SQLite:
+   senza rete si riusa l'ultimo aggiornamento riuscito. Sono esclusi i file che
+   non sono modelli completi (mmproj, vision, audio, embedding, imatrix,
+   MTP/draft, teste speculative, LoRA, tokenizer, shard).
+3. **spazio dei modelli** — se la cartella e il limite non sono ancora stati
+   confermati, la Home propone la cartella modelli e un limite pari all'80%
+   dello spazio libero; alla conferma la scelta è salvata in `[storage]`
+   (`models_dir`, `max_gb`, `confirmed`) e ogni download verifica anche il
+   limite dichiarato, oltre allo spazio libero reale.
+
+La pagina **Modelli** ha due schede nuove:
+
+- **Repository** — file GGUF dai repository con quantizzazione, dimensione,
+  licenza, **tok/s stimati** e «entra in VRAM», filtrabili per testo e per
+  categoria hardware; un clic importa la voce e avvia il download (licenza e
+  conferma richieste).
+- **Consigliati** — per ogni categoria di harness (questa macchina, solo CPU,
+  iGPU, GPU base/media/alta, Apple Silicon, box ARM) i modelli ordinati per
+  velocità **stimata** in tok/s (`source="estimate"`, banda di memoria
+  dichiarata), scartando quelli che non entrano in memoria o troppo piccoli per
+  essere utili.
+
+La pagina **Agente** è la chat agentica stile DSH: streaming SSE con passi,
+card dei tool espandibili (stato, motore, nodi, modelli, suggerimenti, piano,
+diagnosi, ricerca nei repository), risposta finale, Stop e scelta del modello.
+I tool sono **in sola lettura**; con il motore `mock` la chat è dichiarata
+dimostrativa.
 
 ### Porte e bind (fonte unica, spec §4.1)
 
@@ -279,7 +348,7 @@ meshai jobs list|status <id>|stop <id>|kill <id>
 meshai bench --model <id> [--repeat 3]
 meshai diag [--json]                           # diagnosi (richiede l'hub attivo)
 meshai scan [--cidr 192.168.1.0/24] [--all]    # scansione LAN: host, MeshAI, latenza
-meshai release publish 0.2.5 --artifact <file> # release in LAN + annuncio a tutti gli hub
+meshai release publish 0.3.0 --artifact <file> # release in LAN + annuncio a tutti gli hub
 meshai release list|unpublish <versione>       # stato o ritiro di una release
 meshai update status|apply                     # aggiornamento del nodo (staging/wheel)
 meshai install|uninstall                       # avvio automatico + icona desktop
@@ -350,8 +419,8 @@ dei peer ha un TTL (20 s): chi smette di annunciare sparisce da solo.
 
 Non c'è un server centrale: le release viaggiano sulla **rete locale**.
 
-1. L'hub pubblica una release: `meshai release publish 0.2.5 --artifact
-   dist\meshai-0.2.5-py3-none-any.whl --channel patch --notes "…"`.
+1. L'hub pubblica una release: `meshai release publish 0.3.0 --artifact
+   dist\meshai-0.3.0-py3-none-any.whl --channel patch --notes "…"`.
    L'artefatto (wheel/pacchetto) viene copiato in `<data>/releases`, con
    **sha256** e dimensione nel manifest. Una **copia resta sempre anche sul PC**
    in `<data>/release-copies/<versione>/` (artefatto + `release.json` +
@@ -396,7 +465,7 @@ meshai uninstall                # rimuove avvio automatico e icona (dati intatti
 ### Demo eseguibile oggi (loopback, motore simulato)
 
 ```powershell
-# 1) suite completa (248 test, di cui lo smoke E2E reale)
+# 1) suite completa (290 test, di cui lo smoke E2E reale)
 .venv\Scripts\python.exe -m pytest tests -q
 
 # 2) solo lo smoke E2E: due processi reali, porte 18788/18789/18790
@@ -446,13 +515,13 @@ MeshAI/
 ├── README.md · LICENSE · CHANGELOG.md · SECURITY.md · CONTRIBUTING.md
 ├── pyproject.toml              package, entry point, pytest config
 ├── meshai/
-│   ├── __init__.py             versione 0.2.5, PROTOCOL_VERSION 1
+│   ├── __init__.py             versione 0.3.0, PROTOCOL_VERSION 1
 │   ├── __main__.py             `python -m meshai`
-│   ├── errors.py               43 codici E_*, it/en, rimedi
+│   ├── errors.py               49 codici E_*, it/en, rimedi
 │   ├── paths.py                percorsi OS, override env, scritture atomiche
-│   ├── config.py               schema TOML, default, backup, reset
+│   ├── config.py               schema TOML (anche [repositories]), default, backup, reset
 │   ├── models.py               schemi pydantic (manifest, piano, job, misure)
-│   ├── db.py                   SQLite schema v1, WAL, migrazioni, eventi
+│   ├── db.py                   SQLite schema v2, WAL, migrazioni, eventi
 │   ├── secrets.py              chiave locale + PSK cifrate (Fernet)
 │   ├── pairing.py              auto-auth locale, codice remoto, PSK, SAS
 │   ├── localnet.py             riconoscimento locale/remoto (loopback, /24, CIDR)
@@ -463,6 +532,10 @@ MeshAI/
 │   ├── models_store.py         catalogo, download, import, verifica
 │   ├── downloader.py           download con ripresa + sha256 remoto
 │   ├── catalog/models.json     catalogo curato
+│   ├── catalog/repos.json      repository GGUF pubblici collegati
+│   ├── repocatalog.py          elenco/cache/refresh dei modelli dai repository
+│   ├── platform_profile.py     categorie hardware, stime tok/s, suggerimenti
+│   ├── agent.py                chat agentica con tool in sola lettura (SSE)
 │   ├── planner.py              single/PP, ammissione, motivi, speed_source
 │   ├── jobs.py                 JobManager: prepare -> running -> stop
 │   ├── metrics.py              misure, baseline, speedup
@@ -473,19 +546,19 @@ MeshAI/
 │   ├── updates.py              release in LAN, staging e update automatico
 │   ├── logging_setup.py        JSON lines + redazione segreti
 │   ├── watchdog.py             heartbeat scaduto, degrado, cleanup
-│   ├── hub.py                  servizi hub, bind, diag, settings
+│   ├── hub.py                  servizi hub, bind, diag, settings, manutenzione
 │   ├── app.py                  avvio GUI/API + control plane
-│   ├── node_agent.py           server del nodo + run_node/pair_node
+│   ├── node_agent.py           server del nodo + run_node/pair_node (motore auto)
 │   ├── node_main.py            entry point del bundle nodo
-│   ├── api/                    app, openai (/v1), internal (/api), control (/cp)
+│   ├── api/                    app, openai (/v1), internal (/api), engine, control (/cp)
 │   ├── cli/main.py             CLI completa
-│   ├── engine/                 base, llamacpp, rpc, packs, mock
+│   ├── engine/                 base, llamacpp, rpc, packs, installer, mock
 │   ├── platform/               processi, bind, browser, servizi di sistema
-│   └── ui/                     index.html, app.css, app.js, core.js, views.js, i18n/
+│   └── ui/                     index.html, app.css, app.js, core.js, views.js, agent.js, i18n/
 ├── tests/
 │   ├── conftest.py · support.py
-│   ├── unit/                   11 file, 164 test
-│   ├── integration/            2 file, 59 test
+│   ├── unit/                   15 file, 191 test
+│   ├── integration/            3 file, 66 test
 │   ├── security/               1 file, 21 test
 │   └── e2e/                    1 file, 4 test (smoke reale incluso)
 ├── scripts/                    smoke_local · soak · release_check · build_all
@@ -509,13 +582,17 @@ La federazione (`meshai/federation/`) appartiene alla Parte II e non esiste.
 | `cryptography` | `Fernet` per le PSK a riposo, HMAC/SAS, Ed25519 (Parte II) | `hashlib` da solo (non basta) |
 | `qrcode` | QR del pairing in SVG, senza servizi esterni | PNG generato a mano |
 | `zeroconf` *(extra `discovery`)* | scoperta mDNS **opzionale**, spenta di default | broadcast UDP (invasivo, escluso) |
-| `pytest`, `pytest-asyncio` *(extra `dev`)* | suite di test (248 test verdi) | `unittest` (meno ergonomico) |
+| `pytest`, `pytest-asyncio` *(extra `dev`)* | suite di test (290 test verdi) | `unittest` (meno ergonomico) |
 | `build`, `pyinstaller` *(extra `dev`)* | pacchetti per Windows/Linux/macOS | cx_Freeze, Briefcase |
-| `playwright` *(extra `dev`)* | dichiarata per i test UI previsti | verifica fatta con Edge headless + `node --check`; nessun test Playwright eseguito |
+| `playwright` *(extra `dev`)* | verifica UI headless della 0.3.0 (screenshot di Home, Modelli, Agente, Impostazioni) | verifica manuale con DevTools; nessun test Playwright nella suite |
 
 Niente Node.js, niente database server (SQLite è nella standard library),
-niente Kubernetes o Ray obbligatorio. Nessuna dipendenza contatta servizi di
-rete al primo avvio.
+niente Kubernetes o Ray obbligatorio. Al primo avvio l'hub contatta GitHub (engine
+pack pinnato, verifica sha256) e Hugging Face (elenco dei modelli dai repository)
+solo per le funzioni di motore e repository: entrambe si possono disattivare in
+Impostazioni (`engine.auto_install`, `engine.update_check`,
+`repositories.enabled`, `repositories.refresh_on_start`) e senza rete l'app
+funziona con i dati in cache. Le PSK non escono mai dal PC.
 
 ## Configurazione e percorsi
 
@@ -539,16 +616,41 @@ Percorsi di default (implementati in `paths.py`):
 | Log | `%LOCALAPPDATA%\MeshAI\logs\` | `~/.local/state/meshai/logs` | `~/Library/Logs/MeshAI/` |
 | Cache | `%TEMP%\meshai` | `~/.cache/meshai` | `~/Library/Caches/MeshAI/` |
 
+Sezioni nuove della 0.3.0:
+
+| Sezione | Campo | Default | Effetto |
+|---|---|---|---|
+| `[engine]` | `auto_install` | `true` | al primo avvio scarica e attiva l'engine pack pinnato se manca |
+| `[engine]` | `update_check` | `true` | a ogni avvio controlla se esiste una build più recente e la segnala in Home |
+| `[engine]` | `channel` | `pinned` | `pinned` = solo build verificate nel manifesto; `upstream` = anche l'ultima build notturna ufficiale |
+| `[engine]` | `variant` | `auto` | `auto`/`cpu`/`vulkan`/`cuda`/`metal` (auto: vulkan su Win/Linux, metal su macOS) |
+| `[engine]` | `install_timeout_s` | `900` | timeout complessivo di download + estrazione (30–7200) |
+| `[storage]` | `models_dir` | vuoto = default | cartella dei modelli GGUF |
+| `[storage]` | `max_gb` | `0` | limite dichiarato per i modelli (0 = nessun limite esplicito) |
+| `[storage]` | `confirmed` | `false` | l'utente ha confermato cartella e limite al primo avvio |
+| `[repositories]` | `enabled` | `true` | collega i repository pubblici di modelli |
+| `[repositories]` | `refresh_on_start` | `true` | riesegue l'estrazione dell'elenco a ogni avvio |
+| `[repositories]` | `refresh_hours` | `24` | validità della cache oltre all'avvio (1–168) |
+| `[repositories]` | `limit_per_source` | `12` | quanti modelli per sorgente (1–30) |
+| `[repositories]` | `max_model_gb` | `30` | scarta i file oltre questa dimensione |
+| `[repositories]` | `sources` | vuoto = tutte | elenco di id di `catalog/repos.json` da usare |
+| `[repositories]` | `timeout_s` | `15` | timeout per richiesta HTTP (3–120) |
+
 ## Limitazioni dichiarate
 
 - **Nessuna misura su hardware reale**: la spike M2 è bloccante e non è stata
-  eseguita; nessun valore di tok/s, TTFT o speedup è dichiarato.
-- **Motore `mock`**: senza engine pack quello attivo è `mock`, **simulato**.
-  Produce risposte deterministiche con misure `source="simulated"`; serve a
-  testare orchestrazione, streaming e stop, **non** a misurare prestazioni.
-- **Backend `llamacpp` non eseguito**: costruzione comandi (`llama-server
-  --rpc`, `rpc-server`), health, streaming e stop sono implementati e coperti da
-  unit test sui comandi, ma mai provati con binari e pesi reali.
+  eseguita; nessun valore di tok/s, TTFT o speedup è dichiarato. Le stime tok/s
+  della pagina Modelli e dei suggerimenti sono **calcoli dichiarati**
+  (`source="estimate"`, banda di memoria × efficienza), non misure.
+- **Motore simulato come fallback**: senza engine pack quello attivo è `mock`,
+  **simulato**. Produce risposte deterministiche con misure
+  `source="simulated"`; serve a testare orchestrazione, streaming e stop, **non**
+  a misurare prestazioni.
+- **Inferenza con pesi reali non eseguita**: l'engine pack `b12977` è stato
+  scaricato, verificato (sha256) e attivato, ma `llama-server` non è mai stato
+  avviato con un modello GGUF su questa macchina; costruzione comandi
+  (`llama-server --rpc`, `rpc-server`), health, streaming e stop restano coperti
+  da unit test.
 - **T1–T6 non eseguite**: solo T7 loopback via smoke, con motore mock. Nessun PP
   cross-OS, Metal o CUDA verificato.
 - **Parte II (federazione) non implementata**, spenta di default
@@ -579,7 +681,7 @@ Percorsi di default (implementati in `paths.py`):
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | componenti, porte, flussi, DB, macchina a stati job, planner |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | endpoint reali del control plane, PSK/Bearer, pairing, data plane, errori, API |
 | [`SECURITY.md`](SECURITY.md) · [`docs/SECURITY.md`](docs/SECURITY.md) | modello di fiducia, minacce/mitigazioni, rischio residuo |
-| [`docs/TESTING.md`](docs/TESTING.md) | 248 test, verifica UI via CDP, matrice T1–T7 con esiti reali, limiti |
+| [`docs/TESTING.md`](docs/TESTING.md) | 290 test, verifica UI via Playwright/CDP, matrice T1–T7 con esiti reali, limiti |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestone M0–M9, F0–F6, criteri §28 |
 | [`docs/USER_GUIDE_it.md`](docs/USER_GUIDE_it.md) · [`docs/USER_GUIDE_en.md`](docs/USER_GUIDE_en.md) | guida utente passo-passo |
 | [`docs/INSTALL_WINDOWS.md`](docs/INSTALL_WINDOWS.md) · [Linux](docs/INSTALL_LINUX.md) · [macOS](docs/INSTALL_MACOS.md) | installazione per sistema |

@@ -16,6 +16,7 @@ from .. import APP_NAME, __version__
 from ..errors import MeshError
 from ..logging_setup import get_logger
 from . import internal, openai
+from . import engine as engine_api
 from .. import update_center
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -39,6 +40,8 @@ def create_hub_app(services: "HubServices") -> FastAPI:
             logger.exception("sorveglianza del failover non avviata")
         probe_task = asyncio.create_task(_probe_loop(services), name="meshai-netprobe")
         update_task = asyncio.create_task(update_center.auto_loop(services), name="meshai-platform-update")
+        # installazione motore al primo avvio + refresh repository (in background)
+        maintenance = services.start_background_tasks()
         # il keepalive dei peer arriva con la 0.2.9: se manca, l'hub parte lo stesso
         keepalive = getattr(update_center, "peer_keepalive", None)
         peers_task = (
@@ -54,6 +57,7 @@ def create_hub_app(services: "HubServices") -> FastAPI:
             if peers_task is not None:
                 peers_task.cancel()
             probe_task.cancel()
+            services.cancel_background_tasks()
             try:
                 await services.stop_failover()
             except Exception:  # pragma: no cover - stop best effort
@@ -103,6 +107,9 @@ def create_hub_app(services: "HubServices") -> FastAPI:
 
     app.state.services = services
     app.include_router(openai.router)
+    # le rotte nuove vanno PRIMA di `/api/models/{model_id}` (altrimenti "repos"
+    # verrebbe interpretato come id di un modello)
+    app.include_router(engine_api.router)
     app.include_router(internal.router)
     app.include_router(update_center.router)
 

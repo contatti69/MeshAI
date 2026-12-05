@@ -1,0 +1,63 @@
+Verifica live 0.3.0 - installazione e aggiornamento del motore (Windows 11, GTX 1060 6 GB)
+============================================================================================
+
+Ambiente isolato: MESHAI_HOME temporaneo, config con [engine] auto_install = true,
+update_check = true, backend = "auto", repository disabilitati.
+
+1) Hash degli asset verificati PRIMA dell'installazione (download reali da GitHub)
+--------------------------------------------------------------------------------------------
+llama-b12977-bin-win-vulkan-x64.zip
+  size   38599391 byte
+  sha256 7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f
+  (uguale al digest sha256 dichiarato dall'API GitHub per l'asset)
+
+contenuto verificato:
+  llama-server.exe      7398415776427543d9c123a8473f20890f310d72cf6cc7500cf54266c6558ff6  10240 byte
+  ggml-rpc-server.exe   a98d828473998efac984bc7fbf510e9e6f5cf931ddde9a32fb04976ada6ca186  121344 byte
+  llama-server-impl.dll fd7c81480923c46db32404818229bf215fb0d98f3e074f9fa7c767d49d896cb4
+
+llama-b12977-bin-win-cpu-x64.zip
+  size   25598865 byte
+  sha256 1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8
+  llama-server.exe e ggml-rpc-server.exe hanno lo stesso sha256 del pack Vulkan
+  (il launcher e il server RPC sono condivisi; cambia solo llama-server-impl.dll)
+
+2) Installer end-to-end (EngineInstaller.install_async su MESHAI_HOME temporaneo)
+--------------------------------------------------------------------------------------------
+platform        windows / x86_64 / varianti [cpu, cuda, vulkan] / preferita vulkan
+pack scelto     b12977-win-x64-vulkan
+stato           downloading -> extracting -> installing -> installed (progress 1.0)
+tempo           ~20 s (download 38,6 MB + verifica + estrazione)
+installato      <data>/engine/b12977-win-x64-vulkan/ con llama-server.exe,
+                ggml-rpc-server.exe, pack.json (active = true)
+check           installed b12977 = pinned b12977 = upstream b12977, update_available false
+
+3) Primo avvio dell'hub con auto_install (lifespan -> engine_maintenance)
+--------------------------------------------------------------------------------------------
+  t+0 s   /api/status  engine.id = mock     engine_install.state = extracting (0.8)
+  t+4 s   /api/status  engine.id = llamacpp engine_install.state = installed (1.0)
+Dopo l'installazione l'hub ha rilevato il backend llama.cpp e aggiornato il nodo locale,
+senza riavvio e senza bloccare la GUI.
+
+4) Rilevamento aggiornamento e applicazione
+--------------------------------------------------------------------------------------------
+pack.json del pack installato modificato a "version": "b12000" (simulazione build vecchia).
+  prima del check   installed b12000, latest b12977, update_available true
+  /api/engine/check installed b12000, latest b12977, update_available true,
+                    pinned b12977, upstream b12977
+  /api/status       engine_install.update_available = true (dato usato dalla Home)
+  POST /api/engine/install {"update": true}
+                    downloading (0.285) -> extracting (0.8) -> installed (1.0)
+  dopo              installed b12977, update_available false
+
+Nota: il file pack.json e' stato riscritto con BOM UTF-8 per verificare la lettura
+tollerante (`utf-8-sig`); prima della correzione la versione risultava vuota.
+
+5) Estrazione dai repository (stessa sessione, rete reale)
+--------------------------------------------------------------------------------------------
+GET /api/models/repos/refresh -> ok
+sorgenti: bartowski 93, unsloth 37, LM Studio Community 12, ggml-org 19,
+          MaziyarPanahi 28, Qwen 22 (dopo i filtri: 196 file GGUF)
+prima dei filtri la lista conteneva anche imatrix_unsloth.gguf e MTP/draft:
+esclusi dalla 0.3.0 (non sono modelli completi) insieme a dspark/eagle e ai file
+con parametri dichiarati incompatibili con la dimensione reale.

@@ -3,6 +3,7 @@ import {
   $, api, copyText, emit, esc, fmtGb, fmtMs, fmtNum, fmtRate, fmtTime, go, has,
   modal, nodeName, statusClass, streamChat, t, toast,
 } from "./core.js";
+import { renderAgent, agentActions } from "./agent.js";
 
 /* ---------------------------------------------------------------- helpers -- */
 function pill(status) {
@@ -26,6 +27,92 @@ function gpuText(node) {
 }
 
 /* ------------------------------------------------------------------- home -- */
+function engineHomeNotice(state) {
+  const status = state.status || {};
+  const info = status.engine_install || {};
+  const current = info.state || {};
+  const name = current.state || "idle";
+  const progress = Math.round((current.progress || 0) * 100);
+  if (["downloading", "extracting", "installing", "verifying"].includes(name)) {
+    return `<div class="notice info" id="engine-progress">
+      <strong>${t("home.engine_installing")}</strong>
+      <div class="progress" style="margin-top:.5rem"><span style="width:${progress}%"></span></div>
+      <div class="muted">${esc(current.message || "")} · ${progress}%</div></div>`;
+  }
+  if (name === "error") {
+    return `<div class="notice danger" id="engine-error"><strong>${t("home.engine_error_title")}</strong>
+      <p class="muted">${esc(current.error_detail || current.message || current.error_code || "")}</p>
+      <button class="btn btn-primary" data-action="engine-install">${t("home.engine_retry")}</button></div>`;
+  }
+  const engine = status.engine || {};
+  const installed = Boolean(info.installed_version);
+  if (!engine.available || engine.id === "mock" || !installed) {
+    return `<div class="notice" id="engine-missing"><strong>${t("home.engine_missing_title")}</strong>
+      <p class="muted">${t("home.engine_missing_text")}</p>
+      <div class="actions"><button class="btn btn-primary" data-action="engine-install">${t("home.engine_install")}</button>
+      <button class="btn" data-action="engine-check">${t("home.engine_check")}</button></div></div>`;
+  }
+  if (info.update_available) {
+    const upstreamOnly = info.channel === "pinned"
+      && info.upstream_latest && info.upstream_latest !== info.pinned_latest;
+    if (upstreamOnly) {
+      return `<div class="notice info" id="engine-update"><strong>${t("home.engine_upstream_title", { version: info.upstream_latest })}</strong>
+        <p class="muted">${t("home.engine_upstream_text", { current: info.installed_version })}</p>
+        <button class="btn" data-action="engine-check">${t("home.engine_check")}</button></div>`;
+    }
+    return `<div class="notice info" id="engine-update"><strong>${t("home.engine_update_title", { version: info.latest_version })}</strong>
+      <p class="muted">${t("home.engine_update_text", { current: info.installed_version })}</p>
+      <div class="actions"><button class="btn btn-primary" data-action="engine-update">${t("home.engine_update_btn")}</button>
+      <button class="btn" data-action="engine-check">${t("home.engine_check")}</button></div></div>`;
+  }
+  return "";
+}
+
+function setupHomeCard(state) {
+  const setup = state.status?.setup || {};
+  if (!setup.needs_setup) return "";
+  const suggested = setup.suggested_max_gb || setup.max_gb || 20;
+  return `<div class="notice info" id="setup-storage">
+    <strong>${t("setup.title")}</strong>
+    <p class="muted">${t("setup.text", { free: has(setup.free_gb) ? fmtGb(setup.free_gb) : t("common.not_measured"), total: has(setup.total_gb) ? fmtGb(setup.total_gb) : t("common.not_measured") })}</p>
+    <div class="inline" style="align-items:flex-end;flex-wrap:wrap">
+      <label class="field" style="flex:2;min-width:260px;margin:0"><span>${t("setup.models_dir")}</span>
+        <input id="setup-models-dir" type="text" value="${esc(setup.models_dir || "")}"></label>
+      <label class="field" style="flex:0 0 150px;margin:0"><span>${t("setup.max_gb")}</span>
+        <input id="setup-max-gb" type="number" min="0" step="1" value="${Math.round(suggested)}"></label>
+      <button class="btn btn-primary" data-action="save-setup">${t("setup.confirm")}</button>
+    </div>
+    <p class="muted">${t("setup.hint")}</p></div>`;
+}
+
+function platformHomeCard(state) {
+  const platform = state.status?.platform?.local;
+  if (!platform) return "";
+  return `<div class="card card-soft" id="platform-card">
+    <div class="inline" style="justify-content:space-between;flex-wrap:wrap">
+      <div><span class="tag">${t("home.platform_class")}</span> <strong>${esc(platform.label)}</strong>
+        <div class="muted">${esc(platform.hint || "")}</div></div>
+      <div class="muted">${t("home.platform_bandwidth")}: ${fmtNum(platform.bandwidth_gbs)} GB/s
+        ${platform.vram_gb ? ` · VRAM ${fmtGb(platform.vram_gb)}` : ""}
+        ${platform.ram_gb ? ` · RAM ${fmtGb(platform.ram_gb)}` : ""}</div>
+    </div>
+    <div class="inline" style="margin-top:.5rem"><a class="btn btn-sm" href="#/models">${t("home.platform_suggest")}</a></div>
+  </div>`;
+}
+
+function reposHomeCard(state) {
+  const repos = state.status?.repos || {};
+  if (!repos.enabled) return "";
+  const refreshed = repos.last_refresh ? fmtTime(repos.last_refresh) : t("common.not_measured");
+  return `<div class="card card-soft" id="repos-card">
+    <div class="inline" style="justify-content:space-between;flex-wrap:wrap">
+      <div><strong>${t("home.repos_title")}</strong>
+        <div class="muted">${t("home.repos_text", { n: repos.models || 0, when: refreshed })}</div></div>
+      <div class="actions"><a class="btn btn-sm" href="#/models">${t("home.repos_open")}</a>
+        <button class="btn btn-sm" data-action="repos-refresh">${t("home.repos_refresh")}</button></div>
+    </div></div>`;
+}
+
 export function renderHome(state) {
   const status = state.status;
   if (!status) return offlineCard();
@@ -92,6 +179,10 @@ export function renderHome(state) {
   ${lanWarn ? `<div class="notice info">${t("home.lan_bind_note", { host: esc(status.binds.control) })}</div>` : ""}
   ${releaseNote}
   ${status.engine.id === "mock" ? `<div class="notice">${t("common.demo_warning")}</div>` : ""}
+  ${setupHomeCard(state)}
+  ${engineHomeNotice(state)}
+  ${platformHomeCard(state)}
+  ${reposHomeCard(state)}
   <div class="steps">${steps.map((step, index) => `
     <div class="step ${step.done ? "done" : ""}">
       <div class="step-num">${step.done ? "✓" : index + 1}</div>
@@ -456,6 +547,7 @@ export function renderModels(state) {
         <a class="btn btn-sm" href="#/chat">${t("nav.chat")}</a>
       </div><div id="verify-${esc(item.id)}">${verifyHtml(state, item.id)}</div>
       ${state.fit && state.fit[item.id] ? fitTable(state.fit[item.id].fit) : ""}</td></tr>`).join("");
+  const repoCount = state.repos?.models ?? 0;
   return `
   <div class="section-title"><h2>${t("models.title")}</h2>
     <div class="actions"><button class="btn" data-action="refresh-models">${t("common.refresh")}</button>
@@ -467,14 +559,118 @@ export function renderModels(state) {
       <input id="import-license" type="text" value="${esc(t("models.license_unknown"))}" /></label>
       <span class="muted">${t("models.import_desc")}</span></div>
   </div>
-  <div class="tabs"><button class="${tab === "catalog" ? "active" : ""}" data-action="model-tab" data-tab="catalog">${t("models.catalog")}</button>
-    <button class="${tab === "installed" ? "active" : ""}" data-action="model-tab" data-tab="installed">${t("models.installed")} (${models.installed.length})</button></div>
+  <div class="tabs">
+    <button class="${tab === "catalog" ? "active" : ""}" data-action="model-tab" data-tab="catalog">${t("models.catalog")}</button>
+    <button class="${tab === "installed" ? "active" : ""}" data-action="model-tab" data-tab="installed">${t("models.installed")} (${models.installed.length})</button>
+    <button class="${tab === "repos" ? "active" : ""}" data-action="model-tab" data-tab="repos">${t("models.repos_tab")} (${repoCount})</button>
+    <button class="${tab === "recommend" ? "active" : ""}" data-action="model-tab" data-tab="recommend">${t("models.recommend_tab")}</button>
+  </div>
   ${tab === "catalog"
     ? (models.catalog.length ? `<div class="card table-wrap"><table><thead><tr><th>${t("models.name")}</th><th>${t("models.quant")}</th><th>${t("models.size")}</th><th>${t("models.license")}</th><th>${t("common.status")}</th><th>${t("common.actions")}</th></tr></thead><tbody>${catalogRows}</tbody></table></div>`
       : `<div class="empty">${t("models.empty_catalog")}</div>`)
-    : (models.installed.length ? `<div class="card table-wrap"><table><thead><tr><th>${t("models.name")}</th><th>${t("models.quant")}</th><th>${t("models.size")}</th><th>${t("models.license")}</th><th>${t("models.file")}</th><th>${t("common.actions")}</th></tr></thead><tbody>${installedRows}</tbody></table></div>`
-      : `<div class="empty">${t("models.empty")}<p class="muted">${t("models.empty_hint")}</p></div>`)}
+    : tab === "installed"
+      ? (models.installed.length ? `<div class="card table-wrap"><table><thead><tr><th>${t("models.name")}</th><th>${t("models.quant")}</th><th>${t("models.size")}</th><th>${t("models.license")}</th><th>${t("models.file")}</th><th>${t("common.actions")}</th></tr></thead><tbody>${installedRows}</tbody></table></div>`
+        : `<div class="empty">${t("models.empty")}<p class="muted">${t("models.empty_hint")}</p></div>`)
+      : tab === "repos" ? renderRepoModels(state) : renderRecommendations(state)}
   ${state.status.engine.id === "mock" ? `<div class="notice" style="margin-top:1rem">${t("models.demo_note")}</div>` : ""}`;
+}
+
+/* ------------------------------------------------- modelli dai repository -- */
+function renderRepoModels(state) {
+  const repos = state.repos || {};
+  const remote = state.remote || {};
+  const profile = remote.profile || state.status?.platform?.local || {};
+  const models = remote.models || [];
+  const sourceChips = (repos.sources || []).map((source) => `
+    <span class="tag ${source.state === "error" ? "tag-err" : ""}" title="${esc(source.last_error || source.note || "")}">
+      ${esc(source.label || source.id)}${source.models ? ` · ${source.models}` : ""}</span>`).join(" ");
+  const rows = models.map((item) => {
+    const percent = Math.round((item.tok_s || 0));
+    return `<tr>
+      <td><strong>${esc(item.file || item.id || "")}</strong>
+        <div class="muted mono">${esc(item.repo_id || item.id || "")}</div></td>
+      <td>${esc(item.quant || "—")}<div class="muted">${item.params_b ? `${item.params_b}B` : ""}</div></td>
+      <td>${fmtGb((item.bytes || 0) / 1e9)}</td>
+      <td>${esc(item.license || "—")}</td>
+      <td>${item.tok_s ? `~${percent} tok/s${item.fits_vram ? ` <span class="pill pill-ok">${t("models.fits_vram")}</span>` : ""}` : "—"}
+        <div class="muted">${esc(t("models.estimate_source"))}</div></td>
+      <td><div class="actions">
+        <button class="btn btn-sm btn-primary" data-action="remote-download" data-repo="${esc(item.repo_id || "")}" data-file="${esc(item.file || "")}">${t("models.add_download")}</button>
+      </div></td></tr>`;
+  }).join("");
+  return `
+  <div class="card card-soft" style="margin-bottom:1rem">
+    <div class="inline" style="justify-content:space-between;flex-wrap:wrap">
+      <div><strong>${t("models.repos_title")}</strong>
+        <div class="muted">${t("models.repos_text", {
+          n: repos.models || 0,
+          when: repos.last_refresh ? fmtTime(repos.last_refresh) : t("common.not_measured"),
+        })}</div>
+        <div style="margin-top:.4rem">${sourceChips || `<span class="muted">${t("models.repos_empty")}</span>`}</div>
+      </div>
+      <div class="actions"><button class="btn" data-action="repos-refresh">${t("models.repos_refresh")}</button></div>
+    </div>
+    <form class="inline" data-submit="remote-filter" style="margin-top:.75rem;align-items:flex-end">
+      <label class="field" style="flex:2;margin:0"><span>${t("models.repos_search")}</span>
+        <input id="remote-q" type="text" value="${esc(state.remoteQuery || "")}" placeholder="qwen3, llama, phi…"></label>
+      <label class="field" style="flex:0 0 230px;margin:0"><span>${t("models.platform_class")}</span>
+        <select id="remote-class">
+          <option value="local" ${state.remoteClass === "local" ? "selected" : ""}>${t("models.local_class")} · ${esc(profile.label || "")}</option>
+          ${(state.status?.platform?.classes || []).map((item) => `<option value="${esc(item.id)}" ${state.remoteClass === item.id ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
+        </select></label>
+      <button class="btn" type="submit">${t("common.apply")}</button>
+    </form>
+    <p class="muted" style="margin-top:.5rem">${t("models.estimate_note", {
+      class: esc(profile.label || ""),
+      bw: fmtNum(profile.bandwidth_gbs),
+    })}</p>
+  </div>
+  ${models.length ? `<div class="card table-wrap"><table><thead><tr>
+      <th>${t("models.file")}</th><th>${t("models.quant")}</th><th>${t("models.size")}</th>
+      <th>${t("models.license")}</th><th>${t("models.est_tok_s")}</th><th>${t("common.actions")}</th>
+    </tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="empty">${t("models.repos_empty")}<p class="muted">${t("models.repos_empty_hint")}</p></div>`}`;
+}
+
+/* ---------------------------------------------------- suggerimenti per HW -- */
+function renderRecommendations(state) {
+  const classes = [
+    {
+      id: "local",
+      label: t("models.local_class"),
+      hint: state.status?.platform?.local?.hint || "",
+      profile: state.status?.platform?.local,
+    },
+    ...(state.platformClasses || []),
+  ];
+  const cards = classes.map((item) => {
+    const data = state.recommendations?.[item.id];
+    const models = data?.models || [];
+    const profile = data?.profile || item.profile || {};
+    const rows = models.map((model) => {
+      const remote = Boolean(model.repo_id && model.file);
+      const label = remote ? `${model.repo_id.split("/").pop()} · ${model.file}` : (model.name || model.id);
+      return `<div class="rec-model">
+        <div class="inline" style="justify-content:space-between"><strong>${esc(label)}</strong>
+          <span class="tag">~${Math.round(model.tok_s || 0)} tok/s</span></div>
+        <div class="muted">${fmtGb((model.bytes || 0) / 1e9)} · ${esc(model.quant || "—")} · ${esc(model.license || "—")}
+          ${model.recommended ? `<span class="pill pill-ok" style="margin-left:.3rem">${t("models.suggested")}</span>` : `<span class="pill pill-warn" style="margin-left:.3rem">${t("models.tight_fit")}</span>`}</div>
+        ${model.reason ? `<div class="muted">${esc(model.reason)}</div>` : ""}
+        <div class="actions" style="margin-top:.35rem">
+          ${remote
+            ? `<button class="btn btn-sm" data-action="remote-download" data-repo="${esc(model.repo_id || "")}" data-file="${esc(model.file || "")}">${t("models.add_download")}</button>`
+            : `<button class="btn btn-sm" data-action="download-model" data-id="${esc(model.id || "")}">${t("models.download")}</button>`}
+        </div></div>`;
+    }).join("");
+    return `<div class="card rec-card">
+      <div class="inline" style="justify-content:space-between"><h3>${esc(item.label)}</h3>
+        <span class="muted">${profile.bandwidth_gbs ? `${fmtNum(profile.bandwidth_gbs)} GB/s · ` : ""}${profile.vram_gb ? `VRAM ${fmtGb(profile.vram_gb)}` : ""}</span></div>
+      <p class="muted">${esc(item.hint || "")}</p>
+      ${rows || `<div class="empty">${t("models.no_remote_cache")}</div>`}
+    </div>`;
+  }).join("");
+  return `<p class="muted">${t("models.recommend_note")}</p>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${cards}</div>`;
 }
 
 function downloadHtml(state, modelId) {
@@ -673,14 +869,61 @@ export function renderSettings(state) {
     <div class="card"><h3>${t("settings.engine")}</h3>
       <label class="field"><span>${t("settings.margin")}</span><input id="set-margin" type="number" min="0" max="0.6" step="0.05" value="${config.engine.margin_vram}"></label>
       <label class="field"><span>${t("settings.ctx")}</span><input id="set-ctx" type="number" min="256" step="256" value="${config.engine.ctx_default}"></label>
+      <label class="field inline" style="gap:.5rem"><input id="set-engine-auto" type="checkbox" ${config.engine.auto_install ? "checked" : ""}> <span>${t("settings.engine_auto_install")}</span></label>
+      <label class="field inline" style="gap:.5rem"><input id="set-engine-update-check" type="checkbox" ${config.engine.update_check ? "checked" : ""}> <span>${t("settings.engine_update_check")}</span></label>
+      <label class="field"><span>${t("settings.engine_channel")}</span>
+        <select id="set-engine-channel">
+          <option value="pinned" ${config.engine.channel === "pinned" ? "selected" : ""}>${t("settings.channel_pinned")}</option>
+          <option value="upstream" ${config.engine.channel === "upstream" ? "selected" : ""}>${t("settings.channel_upstream")}</option>
+        </select></label>
+      <label class="field"><span>${t("settings.engine_variant")}</span>
+        <select id="set-engine-variant">
+          ${["auto", "cpu", "vulkan", "cuda", "metal"].map((variant) => `<option value="${variant}" ${config.engine.variant === variant ? "selected" : ""}>${variant}</option>`).join("")}
+        </select></label>
       <label class="field"><span>${t("settings.heartbeat")}</span><input id="set-heartbeat" type="number" min="1" max="60" value="${config.network.heartbeat_interval_s}"></label>
       <label class="field"><span>${t("settings.node_timeout")}</span><input id="set-node-timeout" type="number" min="5" max="300" value="${config.network.node_timeout_s}"></label>
     </div>
+    <div class="card"><h3>${t("settings.engine_install")}</h3>
+      ${kv([
+        [t("settings.engine_version"), `<span class="mono">${esc((state.engine || {}).installed_version || "—")}</span>`],
+        [t("settings.engine_update"), (state.engine || {}).installed_version
+          ? ((state.engine || {}).update_available
+            ? `<span class="pill pill-warn">${esc((state.engine || {}).latest_version || "")}</span>`
+            : `<span class="pill pill-ok">${t("settings.up_to_date")}</span>`)
+          : `<span class="pill">${t("settings.engine_not_installed")}</span>`],
+        [t("settings.engine_state"), `<span class="mono">${esc(((state.engine || {}).state || {}).state || "idle")}</span>`],
+        [t("settings.engine_dir"), `<span class="mono">${esc(effective.engine_dir)}</span>`],
+      ])}
+      <div class="progress" style="margin-top:.5rem"><span style="width:${Math.round((((state.engine || {}).state || {}).progress || 0) * 100)}%"></span></div>
+      <div class="actions" style="margin-top:.6rem">
+        <button class="btn" type="button" data-action="engine-check">${t("home.engine_check")}</button>
+        <button class="btn btn-primary" type="button" data-action="engine-install">${t("settings.engine_install_btn")}</button>
+        <button class="btn" type="button" data-action="engine-update">${t("settings.engine_update_btn")}</button>
+      </div>
+      <p class="muted">${t("settings.engine_hint")}</p>
+    </div>
     <div class="card"><h3>${t("settings.storage")}</h3>
       <label class="field"><span>${t("settings.models_dir")}</span><input id="set-models-dir" type="text" value="${esc(config.storage.models_dir)}" placeholder="${esc(effective.models_dir)}"></label>
+      <label class="field"><span>${t("settings.max_gb")}</span><input id="set-max-gb" type="number" min="0" step="1" value="${config.storage.max_gb}"></label>
       <label class="field"><span>${t("settings.keep_jobs")}</span><input id="set-keep-jobs" type="number" min="1" value="${config.storage.keep_jobs_days}"></label>
       <label class="field"><span>${t("settings.api_key")}</span><input id="set-api-key" type="password" value="${esc(config.network.api_key)}"></label>
       <p class="muted">${t("settings.api_key_hint")}</p>
+      <p class="muted">${t("settings.storage_hint", {
+        free: has((state.status?.setup || {}).free_gb) ? fmtGb(state.status.setup.free_gb) : "—",
+        confirmed: (state.status?.setup || {}).storage_confirmed ? t("common.yes") : t("common.no"),
+      })}</p>
+    </div>
+    <div class="card"><h3>${t("settings.repositories")}</h3>
+      <label class="field inline" style="gap:.5rem"><input id="set-repos-enabled" type="checkbox" ${config.repositories.enabled ? "checked" : ""}> <span>${t("settings.repos_enabled")}</span></label>
+      <label class="field inline" style="gap:.5rem"><input id="set-repos-start" type="checkbox" ${config.repositories.refresh_on_start ? "checked" : ""}> <span>${t("settings.repos_on_start")}</span></label>
+      <label class="field"><span>${t("settings.repos_refresh_hours")}</span><input id="set-repos-hours" type="number" min="1" max="168" value="${config.repositories.refresh_hours}"></label>
+      <label class="field"><span>${t("settings.repos_limit")}</span><input id="set-repos-limit" type="number" min="1" max="30" value="${config.repositories.limit_per_source}"></label>
+      <label class="field"><span>${t("settings.repos_max_gb")}</span><input id="set-repos-maxgb" type="number" min="1" max="500" step="1" value="${config.repositories.max_model_gb}"></label>
+      <p class="muted">${t("settings.repos_hint", {
+        n: (state.status?.repos || {}).models ?? 0,
+        when: (state.status?.repos || {}).last_refresh ? fmtTime(state.status.repos.last_refresh) : "—",
+      })}</p>
+      <div class="actions"><button class="btn" type="button" data-action="repos-refresh">${t("models.repos_refresh")}</button></div>
     </div>
     <div class="card"><h3>${t("settings.paths")}</h3>
       ${kv([[t("settings.config_file"), `<span class="mono">${esc(effective.config_file)}</span>`],
@@ -746,6 +989,7 @@ export const renderers = {
   network: renderNetwork,
   models: renderModels,
   chat: renderChat,
+  agent: renderAgent,
   jobs: renderJobs,
   metrics: renderMetrics,
   settings: renderSettings,
@@ -754,6 +998,7 @@ export const renderers = {
 };
 
 export const actions = {
+  ...agentActions,
   "gen-code": async () => {
     const code = await api("/api/pairing/code", { method: "POST" });
     const { state } = await import("./core.js");
@@ -821,7 +1066,8 @@ export const actions = {
   "model-tab": async (element) => {
     const { state } = await import("./core.js");
     state.modelTab = element.dataset.tab;
-    emit("render");
+    // "repos" e "recommend" hanno bisogno dei dati dal server: ricarica la pagina
+    emit("refresh", { page: "models" });
   },
   "accept-license": async (element) => {
     const id = element.dataset.id;
@@ -990,6 +1236,80 @@ export const actions = {
     toast(t("settings.reset_done"));
     pageRefresh("settings");
   },
+  "save-setup": async () => {
+    const modelsDir = $("#setup-models-dir")?.value?.trim() || "";
+    const maxGb = Number($("#setup-max-gb")?.value || 0);
+    const result = await api("/api/setup/storage", {
+      method: "POST",
+      body: { models_dir: modelsDir, max_gb: maxGb, confirm: true },
+    });
+    const { state } = await import("./core.js");
+    state.status = result.status || state.status;
+    toast(t("setup.confirmed"));
+    emit("render");
+  },
+  "engine-install": async () => {
+    const result = await api("/api/engine/install", { method: "POST", body: { update: false } });
+    toast(t("home.engine_install_started"), "info", t("home.engine_install_started_hint"));
+    const { state } = await import("./core.js");
+    state.engine = result.engine;
+    emit("refresh", { page: "home" });
+  },
+  "engine-update": async () => {
+    const result = await api("/api/engine/install", { method: "POST", body: { update: true } });
+    toast(t("home.engine_update_started"));
+    const { state } = await import("./core.js");
+    state.engine = result.engine;
+    emit("refresh", { page: "home" });
+  },
+  "engine-check": async () => {
+    const engine = await api("/api/engine/check", { method: "POST" });
+    const { state } = await import("./core.js");
+    state.engine = engine;
+    toast(
+      engine.update_available
+        ? t("home.engine_update_title", { version: engine.latest_version })
+        : t("settings.up_to_date"),
+    );
+    emit("refresh", { page: state.page });
+  },
+  "repos-refresh": async () => {
+    await api("/api/models/repos/refresh", { method: "POST" });
+    toast(t("models.repos_refreshing"));
+    setTimeout(() => pageRefresh("models"), 800);
+  },
+  "remote-download": async (element) => {
+    const repoId = element.dataset.repo;
+    const file = element.dataset.file;
+    if (!repoId || !file) return;
+    const imported = await api("/api/models/remote/import", {
+      method: "POST",
+      body: { repo_id: repoId, file },
+    });
+    const id = imported.entry.id;
+    if (imported.license_required) {
+      if (!window.confirm(t("models.confirm_license", { id }))) {
+        toast(t("models.imported_license_pending", { id }));
+        pageRefresh("models");
+        return;
+      }
+      await api(`/api/models/${encodeURIComponent(id)}/accept-license`, { method: "POST" });
+    }
+    const { state } = await import("./core.js");
+    state.downloads[id] = { state: "downloading", fraction: 0 };
+    await api(`/api/models/${encodeURIComponent(id)}/download`, { method: "POST" });
+    toast(t("models.download_started", { id }));
+    state.modelTab = "installed";
+    emit("render");
+    setTimeout(() => pageRefresh("models"), 500);
+  },
+};
+
+actions["submit:remote-filter"] = async () => {
+  const { state } = await import("./core.js");
+  state.remoteQuery = $("#remote-q")?.value?.trim() || "";
+  state.remoteClass = $("#remote-class")?.value || "local";
+  emit("refresh", { page: "models" });
 };
 
 actions["submit:settings"] = async (form) => {
@@ -1011,10 +1331,22 @@ actions["submit:settings"] = async (form) => {
     engine: {
       margin_vram: Number($("#set-margin")?.value),
       ctx_default: Number($("#set-ctx")?.value),
+      auto_install: Boolean($("#set-engine-auto")?.checked),
+      update_check: Boolean($("#set-engine-update-check")?.checked),
+      channel: $("#set-engine-channel")?.value || "pinned",
+      variant: $("#set-engine-variant")?.value || "auto",
     },
     storage: {
       models_dir: $("#set-models-dir")?.value || "",
+      max_gb: Number($("#set-max-gb")?.value || 0),
       keep_jobs_days: Number($("#set-keep-jobs")?.value),
+    },
+    repositories: {
+      enabled: Boolean($("#set-repos-enabled")?.checked),
+      refresh_on_start: Boolean($("#set-repos-start")?.checked),
+      refresh_hours: Number($("#set-repos-hours")?.value || 24),
+      limit_per_source: Number($("#set-repos-limit")?.value || 12),
+      max_model_gb: Number($("#set-repos-maxgb")?.value || 30),
     },
   };
   const result = await api("/api/settings", { method: "POST", body });

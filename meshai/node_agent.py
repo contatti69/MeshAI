@@ -1298,6 +1298,44 @@ def run_node(
     if not bind_host:
         bind_host, default_port = resolve_node_bind(config)
         bind_port = bind_port or default_port
+    _start_engine_autosetup(config, paths, state)
     app = create_node_app(state)
     uvicorn.run(app, host=bind_host, port=bind_port, log_level="info", access_log=False)
     return 0
+
+
+def _start_engine_autosetup(config: Config, paths: Paths, state: NodeState) -> None:
+    """Installa/aggiorna l'engine pack anche sul nodo, senza bloccare l'agente.
+
+    Un nodo senza `ggml-rpc-server` non puo' partecipare ai job distribuiti: al
+    primo avvio il motore viene scaricato e verificato come sull'hub. Il lavoro
+    resta in background e non impedisce l'autenticazione con l'hub.
+    """
+    import threading
+
+    if os.environ.get("MESHAI_DISABLE_AUTO_ENGINE") == "1":
+        return
+    if not (config.engine.auto_install or config.engine.update_check):
+        return
+    if (
+        state.engine_info is not None
+        and state.engine_info.available
+        and state.engine_info.id != "mock"
+        and not config.engine.update_check
+    ):
+        return
+
+    def _run() -> None:
+        try:
+            from .engine.installer import EngineInstaller
+
+            installer = EngineInstaller(config, paths)
+            asyncio.run(installer.ensure_async())
+            info = detect_engine(config)
+            state.engine_info = info
+            state.rpc = RpcSupervisor(config, paths, info)
+            logger.info("motore del nodo: %s %s", info.id, info.build_id or "(nessuna build)")
+        except Exception:  # pragma: no cover - non blocca l'agente nodo
+            logger.exception("installazione del motore del nodo non riuscita")
+
+    threading.Thread(target=_run, name="meshai-engine-setup", daemon=True).start()

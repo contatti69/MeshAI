@@ -254,6 +254,26 @@ class EngineSection(BaseModel):
     overhead_ratio: float = 0.08
     load_timeout_s: int = 240
     infer_timeout_s: int = 600
+    #: al primo avvio scarica e installa l'engine pack verificato del manifesto.
+    #: Nessun binario non verificato viene eseguito: lo sha256 e' obbligatorio.
+    auto_install: bool = True
+    #: controlla a ogni avvio se esiste una versione piu' recente del motore
+    #: (manifest pinnato +, in modalita' upstream, l'ultima release ufficiale)
+    update_check: bool = True
+    #: `pinned` = solo build verificate nel manifesto dell'app (default, sicuro);
+    #: `upstream` = segnala anche l'ultima release di llama.cpp
+    channel: Literal["pinned", "upstream"] = "pinned"
+    #: variante del motore: `auto` sceglie per piattaforma (vulkan/metal/cpu)
+    variant: Literal["auto", "cpu", "vulkan", "cuda", "metal"] = "auto"
+    #: timeout complessivo (secondi) del download/estrazione dell'engine pack
+    install_timeout_s: int = 900
+
+    @field_validator("install_timeout_s")
+    @classmethod
+    def _install_timeout(cls, value: int) -> int:
+        if not 30 <= int(value) <= 7200:
+            raise ValueError("install_timeout_s deve stare tra 30 e 7200")
+        return int(value)
 
     @field_validator("margin_vram")
     @classmethod
@@ -282,12 +302,75 @@ class StorageSection(BaseModel):
     keep_jobs_days: int = 30
     keep_logs_days: int = 14
     max_download_mbps: int = 0
+    #: spazio massimo dichiarato per i modelli in GB (0 = nessun limite esplicito:
+    #: resta il controllo dello spazio libero reale prima di ogni download)
+    max_gb: float = 0.0
+    #: l'utente ha confermato cartella e limite al primo avvio (wizard)
+    confirmed: bool = False
 
     @field_validator("keep_jobs_days", "keep_logs_days")
     @classmethod
     def _retention(cls, value: int) -> int:
         if not 1 <= int(value) <= 3650:
             raise ValueError("retention fuori range (1-3650 giorni)")
+        return int(value)
+
+    @field_validator("max_gb")
+    @classmethod
+    def _max_gb(cls, value: float) -> float:
+        if not 0.0 <= float(value) <= 100_000.0:
+            raise ValueError("storage.max_gb deve stare tra 0 (nessun limite) e 100000")
+        return float(value)
+
+
+class RepositoriesSection(BaseModel):
+    """Repository pubblici di modelli GGUF (Hugging Face) collegati all'app.
+
+    La lista viene estratta a ogni avvio (o quando la cache e' scaduta) e su
+    richiesta, e resta in cache nel DB: nessuna chiamata di rete blocca la GUI.
+    Senza rete restano i dati dell'ultimo aggiornamento riuscito.
+    """
+
+    enabled: bool = True
+    #: ore di validita' della cache dei repository (1-168)
+    refresh_hours: int = 24
+    #: estrae di nuovo l'elenco a ogni avvio dell'app (oltre alla scadenza della cache)
+    refresh_on_start: bool = True
+    #: quanti modelli per sorgente scaricare nell'elenco (1-30)
+    limit_per_source: int = 12
+    #: dimensione massima considerata (GB): evita file enormi nella lista
+    max_model_gb: float = 30.0
+    #: sorgenti attive (id in `meshai/catalog/repos.json`); vuoto = tutte
+    sources: list[str] = Field(default_factory=list)
+    #: timeout di rete per singola richiesta (secondi)
+    timeout_s: int = 15
+
+    @field_validator("refresh_hours")
+    @classmethod
+    def _refresh_hours(cls, value: int) -> int:
+        if not 1 <= int(value) <= 168:
+            raise ValueError("repositories.refresh_hours deve stare tra 1 e 168")
+        return int(value)
+
+    @field_validator("limit_per_source")
+    @classmethod
+    def _limit_per_source(cls, value: int) -> int:
+        if not 1 <= int(value) <= 30:
+            raise ValueError("repositories.limit_per_source deve stare tra 1 e 30")
+        return int(value)
+
+    @field_validator("max_model_gb")
+    @classmethod
+    def _max_model_gb(cls, value: float) -> float:
+        if not 1.0 <= float(value) <= 500.0:
+            raise ValueError("repositories.max_model_gb deve stare tra 1 e 500")
+        return float(value)
+
+    @field_validator("timeout_s")
+    @classmethod
+    def _timeout(cls, value: int) -> int:
+        if not 3 <= int(value) <= 120:
+            raise ValueError("repositories.timeout_s deve stare tra 3 e 120")
         return int(value)
 
 
@@ -398,6 +481,7 @@ class Config(BaseModel):
     engine: EngineSection = Field(default_factory=EngineSection)
     pairing: PairingSection = Field(default_factory=PairingSection)
     storage: StorageSection = Field(default_factory=StorageSection)
+    repositories: RepositoriesSection = Field(default_factory=RepositoriesSection)
     sharing: SharingSection = Field(default_factory=SharingSection)
     updates: UpdatesSection = Field(default_factory=UpdatesSection)
     failover: FailoverSection = Field(default_factory=FailoverSection)

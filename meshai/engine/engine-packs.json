@@ -1,5 +1,187 @@
 {
-  "schema": 1,
-  "note": "Engine pack verificati (binari llama.cpp). Nessun binario non verificato viene eseguito: ogni voce DEVE dichiarare url, sha256 dei binari, versione e build_id. L'elenco e' vuoto in questa release: gli engine pack vanno aggiunti dal maintainer dopo la spike M2 e la verifica dei checksum. Nel frattempo MeshAI usa il motore simulato dichiarato (source=simulated) per test e demo, e rifiuta l'avvio di job reali con E_BACKEND_UNAVAILABLE.",
-  "packs": []
+  "schema": 2,
+  "note": "Engine pack llama.cpp PINNATI e verificati. Nessun binario non verificato viene eseguito: per ogni asset e' obbligatorio lo sha256 e l'installazione passa da engine/installer.py. Build: llama.cpp b12977 (2026-12-04, 'version 1.1.1-dev'), presa dai tag nightly ufficiali perche' il tag stabile v1.1.1 contiene solo nightly-tag.txt. Da b9824 il server RPC si chiama ggml-rpc-server (il flag --rpc di llama-server resta identico). La variante CUDA 13 e' esclusa: CUDA 13.0 non supporta piu' Pascal (GTX 1060 = CC 6.1); per Pascal usare la variante CUDA 12.4.",
+  "release": {
+    "repository": "ggml-org/llama.cpp",
+    "latest_api": "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
+    "nightly_indirection": "nightly-tag.txt",
+    "download_url": "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}",
+    "pinned_build": "b12977",
+    "pinned_at": "2026-12-05",
+    "version": "1.1.1-dev"
+  },
+  "packs": [
+    {
+      "build_id": "b12977-win-x64-vulkan",
+      "version": "b12977",
+      "os": "windows",
+      "arch": "x86_64",
+      "variant": "vulkan",
+      "asset_pattern": "llama-{build}-bin-win-vulkan-x64.zip",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-vulkan-x64.zip",
+          "sha256": "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f",
+          "size_bytes": 38599391,
+          "kind": "zip"
+        }
+      ],
+      "binaries": {
+        "llama-server.exe": "7398415776427543d9c123a8473f20890f310d72cf6cc7500cf54266c6558ff6",
+        "ggml-rpc-server.exe": "a98d828473998efac984bc7fbf510e9e6f5cf931ddde9a32fb04976ada6ca186"
+      },
+      "notes": "Vulkan: nessun runtime CUDA da installare, funziona con driver NVIDIA/AMD/Intel. Consigliato come variante automatica."
+    },
+    {
+      "build_id": "b12977-win-x64-cpu",
+      "version": "b12977",
+      "os": "windows",
+      "arch": "x86_64",
+      "variant": "cpu",
+      "asset_pattern": "llama-{build}-bin-win-cpu-x64.zip",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-cpu-x64.zip",
+          "sha256": "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8",
+          "size_bytes": 25598865,
+          "kind": "zip"
+        }
+      ],
+      "binaries": {
+        "llama-server.exe": "7398415776427543d9c123a8473f20890f310d72cf6cc7500cf54266c6558ff6",
+        "ggml-rpc-server.exe": "a98d828473998efac984bc7fbf510e9e6f5cf931ddde9a32fb04976ada6ca186"
+      },
+      "notes": "Solo CPU (dispatch AVX2 incluso): sempre utilizzabile come fallback."
+    },
+    {
+      "build_id": "b12977-win-x64-cuda",
+      "version": "b12977",
+      "os": "windows",
+      "arch": "x86_64",
+      "variant": "cuda",
+      "asset_pattern": "llama-{build}-bin-win-cuda-12.4-x64.zip",
+      "extra_asset_patterns": ["cudart-llama-bin-win-cuda-12.4-x64.zip"],
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-cuda-12.4-x64.zip",
+          "sha256": "0a95aeee1a1289fb88b982f40885d9a404a5d924d127c8f8b75e6242a24a9591",
+          "size_bytes": 375547503,
+          "kind": "zip"
+        },
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+          "size_bytes": 391443627,
+          "kind": "zip"
+        }
+      ],
+      "notes": "CUDA 12.4 + runtime cudart incluso (due archivi): download ~730 MB. Per GPU Pascal (GTX 1060) usare QUESTO, non CUDA 13."
+    },
+    {
+      "build_id": "b12977-linux-x64-vulkan",
+      "version": "b12977",
+      "os": "linux",
+      "arch": "x86_64",
+      "variant": "vulkan",
+      "asset_pattern": "llama-{build}-bin-ubuntu-vulkan-x64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-vulkan-x64.tar.gz",
+          "sha256": "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a",
+          "size_bytes": 36505403,
+          "kind": "tar.gz"
+        }
+      ],
+      "notes": "Vulkan su Linux x86_64."
+    },
+    {
+      "build_id": "b12977-linux-x64-cpu",
+      "version": "b12977",
+      "os": "linux",
+      "arch": "x86_64",
+      "variant": "cpu",
+      "asset_pattern": "llama-{build}-bin-ubuntu-x64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-x64.tar.gz",
+          "sha256": "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+          "size_bytes": 23770604,
+          "kind": "tar.gz"
+        }
+      ],
+      "notes": "Compilato su ubuntu-22.04: richiede glibc >= 2.35."
+    },
+    {
+      "build_id": "b12977-linux-arm64-cpu",
+      "version": "b12977",
+      "os": "linux",
+      "arch": "arm64",
+      "variant": "cpu",
+      "asset_pattern": "llama-{build}-bin-ubuntu-arm64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-arm64.tar.gz",
+          "sha256": "529eec8ca95e3efda5bfe0adc5d9b14ea034dfeb43d6916028f75e74aa071b8d",
+          "size_bytes": 19314037,
+          "kind": "tar.gz"
+        }
+      ],
+      "binaries": {
+        "llama-server": "b1aed91e979b545f1c2698b6a803f1dd552a62cbe2944c29a9559b8c9ad2d140",
+        "ggml-rpc-server": "c7b2129989bce69a5f55589a86715bbedcc65b134cbf100535708e90ce159fc9"
+      },
+      "notes": "Per box ARM/chroot Ubuntu (TV box): richiede glibc >= 2.39 (compilato su ubuntu-24.04-arm); verificare con `ldd --version`."
+    },
+    {
+      "build_id": "b12977-linux-arm64-vulkan",
+      "version": "b12977",
+      "os": "linux",
+      "arch": "arm64",
+      "variant": "vulkan",
+      "asset_pattern": "llama-{build}-bin-ubuntu-vulkan-arm64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-ubuntu-vulkan-arm64.tar.gz",
+          "sha256": "de471cf4f19b56cf41e08ea224ab821977a5d04073e493719e1b37fea0148611",
+          "size_bytes": 29302450,
+          "kind": "tar.gz"
+        }
+      ],
+      "notes": "Vulkan su ARM64 (es. Mali): disponibilita' dei driver non garantita."
+    },
+    {
+      "build_id": "b12977-macos-arm64-metal",
+      "version": "b12977",
+      "os": "macos",
+      "arch": "arm64",
+      "variant": "metal",
+      "asset_pattern": "llama-{build}-bin-macos-arm64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-macos-arm64.tar.gz",
+          "sha256": "3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9",
+          "size_bytes": 17066377,
+          "kind": "tar.gz"
+        }
+      ],
+      "notes": "Build macOS arm64 con Metal incluso; Gatekeeper puo' richiedere conferma al primo avvio."
+    },
+    {
+      "build_id": "b12977-macos-x64-metal",
+      "version": "b12977",
+      "os": "macos",
+      "arch": "x86_64",
+      "variant": "metal",
+      "asset_pattern": "llama-{build}-bin-macos-x64.tar.gz",
+      "assets": [
+        {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-macos-x64.tar.gz",
+          "sha256": "3c8fd1a9910907f13bb47481499222bad2ad47d23772347cb1c16663ace83a0f",
+          "size_bytes": 12780508,
+          "kind": "tar.gz"
+        }
+      ],
+      "notes": "Build macOS x86_64."
+    }
+  ]
 }

@@ -1,9 +1,10 @@
 """Engine pack: binari del motore pinned per OS/arch con sha256 (cap. 9.2/15.1).
 
-Un engine pack e' una cartella `<engine_dir>/<build_id>/` con `llama-server` e
-`rpc-server`. Il manifest degli pack e' `engine-packs.json` (uno di default vuoto
-+ eventuale file utente). Regola: **nessun binario non verificato** viene
-eseguito; un pack senza `sha256` dichiarato non e' installabile automaticamente.
+Un engine pack e' una cartella `<engine_dir>/<build_id>/` con `llama-server` e il
+server RPC (`rpc-server` nelle build <= b9823, `ggml-rpc-server` da b9824).
+Il manifest degli pack e' `engine-packs.json` (bundled + eventuale file utente).
+Regola: **nessun binario non verificato** viene eseguito; l'installazione passa
+sempre da `engine/installer.py` (sha256 dell'archivio +, se dichiarati, dei binari).
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ from ..paths import resolve_paths
 from ..platform import arch_name, os_name
 
 _PACK_FILE = Path(__file__).with_name("engine-packs.json")
-_BINARIES = ("llama-server", "rpc-server")
+#: nomi accettati del server RPC (rinominato in `ggml-rpc-server` da b9824)
+RPC_BINARY_ALIASES = ("rpc-server", "ggml-rpc-server")
+BINARY_ALIASES: dict[str, tuple[str, ...]] = {
+    "llama-server": ("llama-server",),
+    "rpc-server": RPC_BINARY_ALIASES,
+    "ggml-rpc-server": RPC_BINARY_ALIASES,
+}
 
 
 def load_pack_manifest(extra: Path | None = None) -> dict[str, Any]:
@@ -30,7 +37,7 @@ def load_pack_manifest(extra: Path | None = None) -> dict[str, Any]:
         if not path.is_file():
             continue
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError) as exc:  # pragma: no cover
             raise MeshError("E_VALIDATION", detail=f"engine pack manifest non valido: {exc}") from exc
         data["packs"].extend(raw.get("packs", []))
@@ -44,34 +51,86 @@ def pack_for_platform(pack: dict[str, Any]) -> bool:
 
 
 def installed_packs(engine_dir: Path) -> list[dict[str, Any]]:
-    """Elenca gli engine pack installati e verificabili su disco."""
+    """Elenca gli engine pack installati e verificabili su disco.
+
+    Ordine: pack attivo per primo, poi versione piu' recente (il numero di build
+    `bXXXXX` viene confrontato numericamente, non come stringa).
+    """
     found: list[dict[str, Any]] = []
     if not engine_dir.is_dir():
         return found
     for candidate in sorted(engine_dir.iterdir()):
-        if not candidate.is_dir():
+        if not candidate.is_dir() or candidate.name.startswith("."):
             continue
         server = _find_binary(candidate, "llama-server")
         if server is None:
             continue
-        build_id = candidate.name
+        record = read_pack_record(candidate)
         found.append(
             {
-                "build_id": build_id,
+                "build_id": candidate.name,
                 "path": str(candidate),
                 "llama_server": str(server),
                 "rpc_server": str(_find_binary(candidate, "rpc-server") or ""),
                 "variant": _guess_variant(candidate, server),
+                "version": record.get("version") or None,
+                "active": bool(record.get("active")),
             }
         )
+    found.sort(key=_pack_order, reverse=True)
     return found
 
 
+def _pack_order(pack: dict[str, Any]) -> tuple[int, int]:
+    version = str(pack.get("version") or pack.get("build_id") or "")
+    numbers = "".join(ch for ch in version if ch.isdigit())
+    build = int(numbers) if numbers else 0
+    return (1 if pack.get("active") else 0, build)
+
+
+def read_pack_record(directory: Path) -> dict[str, Any]:
+    """Legge `<pack>/pack.json` (metadati scritti dall'installer).
+
+    `utf-8-sig` accetta anche il BOM (file modificato a mano su Windows): senza
+    BOM si comporta come `utf-8`.
+    """
+    path = directory / "pack.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):  # pragma: no cover - file corrotto
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_pack_record(directory: Path, record: dict[str, Any]) -> None:
+    """Scrive `<pack>/pack.json` in modo atomico."""
+    from ..paths import atomic_write_text
+
+    atomic_write_text(directory / "pack.json", json.dumps(record, indent=2, ensure_ascii=False))
+
+
 def _find_binary(directory: Path, stem: str) -> Path | None:
-    for name in (stem, f"{stem}.exe"):
+    """Trova un binario per nome (con alias e `.exe`, anche nei sottotipi)."""
+    base = stem[:-4] if stem.lower().endswith(".exe") else stem
+    aliases = BINARY_ALIASES.get(base, (base,))
+    names: set[str] = set()
+    for alias in aliases:
+        names.add(alias)
+        names.add(f"{alias}.exe")
+    for name in names:
         candidate = directory / name
         if candidate.is_file():
             return candidate
+    # fallback: un livello di sottocartella (alcune build estraggono in `bin/`)
+    for child in directory.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        for name in names:
+            candidate = child / name
+            if candidate.is_file():
+                return candidate
     return None
 
 

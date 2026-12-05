@@ -212,6 +212,19 @@ class ModelStore:
                         f"liberi {round(free / 1e9, 1)} GB in {self.models_dir}"
                     ),
                 )
+            limit_gb = float(getattr(self.config.storage, "max_gb", 0.0) or 0.0)
+            if limit_gb > 0:
+                used = sum(int(record.bytes or 0) for record in self.installed())
+                need_gb = (used + int(entry.bytes)) / 1e9
+                if need_gb > limit_gb:
+                    raise MeshError(
+                        "E_DISK_SPACE",
+                        detail=(
+                            f"il download porterebbe i modelli a {round(need_gb, 1)} GB, "
+                            f"oltre il limite configurato di {round(limit_gb, 1)} GB "
+                            "(storage.max_gb in Impostazioni o nel primo avvio)"
+                        ),
+                    )
         self.models_dir.mkdir(parents=True, exist_ok=True)
         progress = Progress(total_bytes=entry.bytes)
         with self._download_lock:

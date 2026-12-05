@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "note": "Sorgenti pubbliche di modelli GGUF compatibili con llama.cpp. La lista dei modelli viene estratta dall'API pubblica di Hugging Face e messa in cache nel DB: nessuna chiamata di rete blocca la GUI e senza rete restano i dati dell'ultimo aggiornamento riuscito. Le voci sono elenchi di repository, non download automatici: ogni file passa da licenza + conferma + sha256.",
+  "sources": [
+    {
+      "id": "bartowski",
+      "label": "bartowski",
+      "author": "bartowski",
+      "priority": 1,
+      "note": "Quantizzazioni GGUF verificate, ampia copertura di modelli chat."
+    },
+    {
+      "id": "unsloth",
+      "label": "unsloth",
+      "author": "unsloth",
+      "priority": 2,
+      "note": "GGUF ottimizzati e versioni 'dynamic' per llama.cpp."
+    },
+    {
+      "id": "lmstudio-community",
+      "label": "LM Studio Community",
+      "author": "lmstudio-community",
+      "priority": 3,
+      "note": "GGUF con card e licenze dichiarate."
+    },
+    {
+      "id": "ggml-org",
+      "label": "ggml-org (ufficiale)",
+      "author": "ggml-org",
+      "priority": 4,
+      "note": "Repository GGUF ufficiali del progetto llama.cpp."
+    },
+    {
+      "id": "MaziyarPanahi",
+      "label": "MaziyarPanahi",
+      "author": "MaziyarPanahi",
+      "priority": 5,
+      "note": "Molte quantizzazioni storiche per llama.cpp."
+    },
+    {
+      "id": "Qwen",
+      "label": "Qwen (ufficiale)",
+      "author": "Qwen",
+      "priority": 6,
+      "note": "GGUF ufficiali dei modelli Qwen con chat template e tool calling."
+    }
+  ]
+}

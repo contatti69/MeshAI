@@ -329,8 +329,9 @@ Sezioni e default principali:
 |---|---|
 | `[app]` | `language="it"`, `theme="auto"`, `autostart=false`, `tray=true`, `open_browser=true`, `onboarding_done=false` |
 | `[network]` | `gui_host="127.0.0.1"`, `gui_port=8788`, `control_host="lan"`, `control_port=8789`, `node_host="lan"`, `node_port=8790`, `rpc_transport="clear"`, `require_tunnel_off_lan=true`, `mdns=false`, `tls=false`, `rpc_base_port=50052`, `rpc_port_count=48`, `api_key=""`, `heartbeat_interval_s=5`, `node_timeout_s=15`, `prepare_timeout_s=180` |
-| `[engine]` | `backend="auto"` (`auto`/`llamacpp`/`mock`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600` |
-| `[storage]` | `models_dir=""`, `keep_jobs_days=30`, `keep_logs_days=14`, `max_download_mbps=0` |
+| `[engine]` | `backend="auto"` (`auto`/`llamacpp`/`mock`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600`, `auto_install=true`, `update_check=true`, `channel="pinned"`, `variant="auto"`, `install_timeout_s=900` |
+| `[storage]` | `models_dir=""`, `keep_jobs_days=30`, `keep_logs_days=14`, `max_download_mbps=0`, `max_gb=0`, `confirmed=false` |
+| `[repositories]` | `enabled=true`, `refresh_hours=24`, `refresh_on_start=true`, `limit_per_source=12`, `max_model_gb=30`, `sources=[]`, `timeout_s=15` |
 | `[pairing]` | `auto_local=true`, `code_ttl_s=300`, `max_attempts=5`, `require_approval_remote=true`, `extra_local_cidrs=[]` |
 | `[sharing]` | `gpu_minutes_day=240`, `debt_max_minutes=60`, `windows=[]`, `sovereignty="open"`, `preempt="deny"` |
 | `[federation]` | `enabled=false`, `portal_enabled=false`, `portal_host="loopback"`, `portal_port=8791`, `mode="batch"`, `require_https=true`, `max_replicas/peers`, `verification="redundant"`, `no_money=true` |
@@ -354,7 +355,7 @@ ripristina i default. Nessun segreto nel file.
   `cli/main.py` (~766), `lanscan.py` (~728), `updates.py` (~688),
   `availability.py` (~627), `api/internal.py` (~603), `planner.py` (~522) la
   superano. Sono debiti tecnici dichiarati, non eccezioni silenziose.
-  Type hints presenti; i test per unità esistono (248 test).
+  Type hints presenti; i test per unità esistono (290 test).
 
 ## 12. Rete di disponibilità, release e aggiornamenti automatici
 
@@ -390,4 +391,51 @@ nella barra superiore (`#node-name`).
 `.desktop` (Linux) o `.command` (macOS); su Windows, se `schtasks` è bloccato si
 usa la scorciatoia nella cartella Startup del profilo. `meshai install` registra
 avvio automatico e icona, `meshai uninstall` li rimuove senza toccare i dati.
+
+## 13. Primo avvio, repository GGUF e agente (0.3.0)
+
+**Manutenzione all'avvio (`api/app.py` lifespan → `HubServices.start_background_tasks`)**
+— due task `asyncio` in background, cancellati allo shutdown:
+
+- `engine_maintenance()` → `EngineInstaller.ensure_async()`: se non c'è un pack
+  installato lo scarica (sempre `auto_install`); poi chiama
+  `check_updates_async(force=True)` a **ogni avvio** e salva il risultato in
+  `meta.engine_update_check`. Il loader in `engine/installer.py` verifica lo
+  sha256 dell'archivio e dei binari dichiarati, estrae in `<data>/engine/<build_id>/`,
+  passa da staging a attivazione e al termine richiama
+  `HubServices.refresh_engine_backend()` (nuovo `EngineInfo`, `JobManager`,
+  manifest del nodo locale). Stato e progresso sono in `meta.engine_install_state`
+  e alimentano la Home.
+- `repos_maintenance()` → `RepoCatalog.refresh()` se `refresh_on_start` o cache
+  scaduta; le righe finiscono in `repo_models`/`repo_sources` (schema DB 2).
+
+**Repository GGUF (`repocatalog.py`, `catalog/repos.json`)** — per ogni sorgente
+l'API HF `/api/models?author=…&filter=gguf` elenca i repository e
+`/api/models/{id}/tree/main` elenca i file; si tengono solo `.gguf` sotto
+`max_model_gb`, scartando proiettori multimodali, imatrix, MTP/draft, teste
+speculative, LoRA, tokenizer, shard e file con parametri dichiarati incompatibili
+con la dimensione. La lista resta disponibile offline (cache).
+
+**Profili di piattaforma (`platform_profile.py`)** — `classify()` trasforma il
+manifest del nodo in una delle 7 categorie; `estimate_tok_s()` applica il modello
+bandwidth-bound (`banda × efficienza / (pesi + overhead per token)`) e dichiara
+sempre `source="estimate"` e le assunzioni. `recommend()` filtra per memoria
+disponibile e per una soglia minima di parametri (1,5 B su GPU, 1 B su CPU) e
+ordina per tok/s stimati.
+
+**Chat agentica (`agent.py`, `ui/agent.js`)** — `AgentService.stream()` apre un
+job sul modello scelto, inietta un system prompt con il catalogo dei tool e legge
+le risposte in streaming; se il testo contiene `{"tool": …, "args": {…}}` esegue
+il tool **read-only** (stato, motore, modelli, nodi, piano, diagnosi, ricerca nei
+repository), riporta il risultato al modello e continua fino a un massimo di
+passi. Gli eventi SSE (`start`, `step`, `delta`, `meta`, `tool_call`,
+`tool_result`, `step_end`, `final`, `error`) sono gli stessi mostrati dalla GUI
+(passi, card dei tool, Stop), sul modello della chat agentica di DSH web.
+
+**Primo avvio (`/api/setup`, `/api/setup/storage`)** — la Home propone
+`models_dir` e `max_gb` (80% dello spazio libero); `apply_storage_setup()` valida
+la cartella (prova di scrittura), salva `[storage]` con `confirmed = true` e
+`ModelStore.start_download()` verifica sia il limite dichiarato sia lo spazio
+libero reale.
+
 

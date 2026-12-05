@@ -143,8 +143,19 @@ def main() -> int:
     node_home = base / "node"
     write_config(hub_home, role="hub")
     write_config(node_home, role="node")
-    env_hub = {**os.environ, "MESHAI_HOME": str(hub_home), "PYTHONIOENCODING": "utf-8"}
-    env_node = {**os.environ, "MESHAI_HOME": str(node_home), "PYTHONIOENCODING": "utf-8"}
+    env_hub = {
+        **os.environ,
+        "MESHAI_HOME": str(hub_home),
+        "PYTHONIOENCODING": "utf-8",
+        # lo smoke test non deve scaricare engine pack / repository all'avvio
+        "MESHAI_DISABLE_AUTO_ENGINE": "1",
+    }
+    env_node = {
+        **os.environ,
+        "MESHAI_HOME": str(node_home),
+        "PYTHONIOENCODING": "utf-8",
+        "MESHAI_DISABLE_AUTO_ENGINE": "1",
+    }
     hub_log = (base / "hub.log").open("w", encoding="utf-8")
     node_log = (base / "node.log").open("w", encoding="utf-8")
     hub = subprocess.Popen(

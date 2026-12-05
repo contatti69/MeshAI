@@ -76,9 +76,9 @@ def test_codice_sconosciuto_rifiutato():
 
 # -------------------------------------------------------------------- db --
 def test_migrazione_idempotente(db):
-    assert db.schema_version() == 1
-    assert db.migrate() == 1
-    assert db.migrate() == 1
+    assert db.schema_version() == 2
+    assert db.migrate() == 2
+    assert db.migrate() == 2
 
 
 def test_tabelle_principali(db):
