@@ -1,13 +1,15 @@
 # Installazione su Linux
 
-**Sistemi**: Linux x64 (e ARM64 solo CPU) · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
+**Sistemi**: Linux x64 (e ARM64 solo CPU) · **Versione**: 0.4.0 · **Python richiesto**: 3.11+
+(solo per i sorgenti e la wheel; l'eseguibile unico non richiede Python)
 
 > **Stato**: installazione **dai sorgenti verificata** (l'ambiente di verifica
 > dei test è Windows; questo documento è la guida per Linux). `meshai` e
 > `python -m meshai` **funzionano**. Gli AppImage/`.deb`/tar.gz sono script
 > presenti in `packaging/`, ma **nessuna build è stata prodotta o firmata** qui.
-> Suite: `.venv/bin/python -m pytest tests -q` → 248 test. Stato aggiornato:
-> [`../README.md`](../README.md).
+> La variante manuale (`*-standalone`) è costruita da `scripts/build_all.sh` ed è
+> verificata solo su Windows. Suite: `.venv/bin/python -m pytest tests -q` →
+> 293 test. Stato aggiornato: [`../README.md`](../README.md).
 
 ---
 
@@ -88,21 +90,30 @@ meshai node --hub http://192.168.1.10:8789
 meshai pair --code 12345678 --hub http://192.168.1.10:8789 && meshai node
 ```
 
-Senza engine pack il motore è `mock` (simulato) e la chat usa il modello
-`demo-simulato`: prova il flusso, non le prestazioni.
+All'avvio l'hub scarica, verifica con `sha256` e attiva da solo l'engine pack
+pinnato per la tua piattaforma. Senza pack il motore è **non disponibile**
+(`source="missing-pack"`) e i job falliscono con `E_BACKEND_UNAVAILABLE`: non ci
+sono risposte simulate né un modello demo.
 
 ## 3. Installazione dal pacchetto (script presenti, nessuna build eseguita)
 
 | Artefatto | Uso |
 |---|---|
-| `MeshAI-0.2.5-x86_64.AppImage` | portable, nessuna installazione (richiede `libfuse2`) |
-| `meshai_0.2.5_amd64.deb` | installazione con desktop entry |
-| `MeshAI-0.2.5-linux-x86_64.tar.gz` | estrazione manuale |
+| `MeshAI-0.4.0-linux-x64-standalone` | **variante manuale**: un solo eseguibile con tutto incluso (Python, dipendenze, GUI), nessuna installazione, nessun Python richiesto |
+| `MeshAI-0.4.0-x86_64.AppImage` | portable, nessuna installazione (richiede `libfuse2`) |
+| `meshai_0.4.0_amd64.deb` | installazione con desktop entry |
+| `MeshAI-0.4.0-linux-x86_64.tar.gz` | estrazione manuale |
 
-Nessuno di questi esiste ancora. Con AppImage senza FUSE:
+L'eseguibile unico è prodotto da `bash scripts/build_all.sh` (spec
+`packaging/pyinstaller/portable.spec`) ed è la variante **manuale** della release;
+la wheel è la variante **auto installante** (la pubblica l'hub e i nodi la
+applicano da soli). In questo ambiente la build è stata verificata solo su
+Windows: su Linux i comandi sopra restano il contratto di build.
+
+Con AppImage senza FUSE:
 
 ```bash
-./MeshAI-0.2.5-x86_64.AppImage --appimage-extract-and-run
+./MeshAI-0.4.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ## 4. Percorsi (XDG)
@@ -218,7 +229,7 @@ Dai sorgenti: disattiva il venv ed elimina `.venv/`.
 | GPU non rilevata | permessi o driver | gruppi `video`/`render`, riavvia la sessione |
 | AppImage non parte | manca FUSE 2 | `libfuse2` o `--appimage-extract-and-run` |
 | `E_VRAM_INSUFFICIENT` | stage troppo grande | riduci ctx/layer o single-node |
-| «motore simulato attivo» | nessun engine pack installato | installa un engine pack verificato per l'inferenza reale |
+| «LLAMA.CPP DA INSTALLARE» o `E_BACKEND_UNAVAILABLE` | nessun engine pack installato o download non riuscito | lascia completare l'installazione automatica all'avvio, oppure premi *Installa motore* in Home (sha256 verificato) |
 
 Log: `~/.local/state/meshai/logs`. Diagnosi: `meshai diag`.
 

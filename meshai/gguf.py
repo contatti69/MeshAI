@@ -164,33 +164,33 @@ def _first_int(metadata: dict[str, Any], keys: list[str]) -> int | None:
 
 
 def parse_model_meta(metadata: dict[str, Any], *, strict: bool = False) -> ModelMeta:
-    """Estrae i campi utili per planner e stime dal dizionario GGUF."""
+    """Estrae i campi utili per planner e stime dal dizionario GGUF.
+
+    Le chiavi dei metadati sono prefissate dall'architettura dichiarata in
+    `general.architecture` (`llama.*`, `qwen2.*`, `gemma2.*`, ...): si provano
+    il prefisso dell'architettura, poi `llama.*` e `general.*` come ripiego.
+    """
     architecture = metadata.get("general.architecture")
     if isinstance(architecture, list):  # pragma: no cover - difensivo
         architecture = architecture[0] if architecture else None
-    n_layers = _first_int(metadata, ["llama.block_count", "general.block_count"])
-    hidden = _first_int(
-        metadata,
-        ["llama.embedding_length", "general.embedding_length", "llama.embedding_length_inp"],
-    )
-    n_heads = _first_int(
-        metadata,
-        ["llama.attention.head_count", "general.attention.head_count"],
-    )
-    n_kv_heads = _first_int(
-        metadata,
-        [
-            "llama.attention.head_count_kv",
-            "general.attention.head_count_kv",
-        ],
-    )
-    ctx_max = _first_int(
-        metadata,
-        ["llama.context_length", "general.context_length", "llama.context_length_train"],
-    )
+    arch = str(architecture).strip().lower() if architecture else None
+
+    def keys(suffix: str, *extra: str) -> list[str]:
+        found: list[str] = []
+        if arch:
+            found.append(f"{arch}.{suffix}")
+        found.extend([f"llama.{suffix}", f"general.{suffix}"])
+        found.extend(extra)
+        return found
+
+    n_layers = _first_int(metadata, keys("block_count"))
+    hidden = _first_int(metadata, keys("embedding_length", "llama.embedding_length_inp"))
+    n_heads = _first_int(metadata, keys("attention.head_count"))
+    n_kv_heads = _first_int(metadata, keys("attention.head_count_kv"))
+    ctx_max = _first_int(metadata, keys("context_length", "llama.context_length_train"))
     vocab = _first_int(
         metadata,
-        ["llama.vocab_size", "general.vocab_size", "tokenizer.ggml.tokens"],
+        keys("vocab_size", "tokenizer.ggml.tokens"),
     )
     file_type = _first_int(metadata, ["general.file_type"])
     chat_template = bool(metadata.get("tokenizer.chat_template"))
@@ -208,11 +208,13 @@ def parse_model_meta(metadata: dict[str, Any], *, strict: bool = False) -> Model
         kv_count=int(metadata.get("__kv_count__") or 0) or None,
     )
     if strict and (meta.n_layers is None or meta.hidden is None):
+        prefix = f"{arch}." if arch else "llama."
         raise MeshError(
             "E_MODEL_META_MISSING",
             detail=(
-                "il file GGUF non dichiara llama.block_count / llama.embedding_length: "
-                "stima memoria rifiutata (nessun valore inventato)"
+                f"il file GGUF non dichiara {prefix}block_count / "
+                f"{prefix}embedding_length: stima memoria rifiutata "
+                "(nessun valore inventato)"
             ),
         )
     return meta

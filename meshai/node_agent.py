@@ -1091,18 +1091,14 @@ lavori) e' l'hub: <b>http://127.0.0.1:8788/</b> sul PC dell'hub.</footer>
             raise MeshError("E_PORT_IN_USE", detail=f"porta RPC non valida: {port}")
         started = time.monotonic()
         engine_id = (state.engine_info or detect_engine(state.config)).id
-        if engine_id == "mock":
-            # il nodo simulato risponde subito: nessun processo reale avviato
-            info = {"ready_ms": 25, "load_ms": 80, "source": "simulated"}
-        else:
-            if state.rpc is None:
-                raise MeshError("E_BACKEND_UNAVAILABLE", detail="supervisore RPC assente")
-            state.rpc.start(job_id=job_id, port=port, device=device, lease_s=lease_s)
-            info = {
-                "ready_ms": int((time.monotonic() - started) * 1000),
-                "load_ms": None,
-                "source": "measured",
-            }
+        if state.rpc is None:
+            raise MeshError("E_BACKEND_UNAVAILABLE", detail="supervisore RPC assente")
+        state.rpc.start(job_id=job_id, port=port, device=device, lease_s=lease_s)
+        info = {
+            "ready_ms": int((time.monotonic() - started) * 1000),
+            "load_ms": None,
+            "source": "measured",
+        }
         state.loaded_jobs[job_id] = {
             "job_id": job_id,
             "stage": stage,
@@ -1320,7 +1316,6 @@ def _start_engine_autosetup(config: Config, paths: Paths, state: NodeState) -> N
     if (
         state.engine_info is not None
         and state.engine_info.available
-        and state.engine_info.id != "mock"
         and not config.engine.update_check
     ):
         return
@@ -1334,7 +1329,11 @@ def _start_engine_autosetup(config: Config, paths: Paths, state: NodeState) -> N
             info = detect_engine(config)
             state.engine_info = info
             state.rpc = RpcSupervisor(config, paths, info)
-            logger.info("motore del nodo: %s %s", info.id, info.build_id or "(nessuna build)")
+            logger.info(
+                "motore del nodo: llama.cpp %s (%s)",
+                info.build_id or "non installato",
+                "attivo" if info.available else "non disponibile",
+            )
         except Exception:  # pragma: no cover - non blocca l'agente nodo
             logger.exception("installazione del motore del nodo non riuscita")
 

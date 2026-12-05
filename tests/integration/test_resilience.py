@@ -9,7 +9,7 @@ import pytest
 
 from meshai.errors import MeshError
 from meshai.models import ModelRecord
-from tests.support import FakeNodeClient, make_manifest, make_model_record, register_node
+from tests.support import FakeNodeClient, build_gguf, make_manifest, make_model_record, register_node
 
 MODEL_ID = "modello-pp-test"
 
@@ -25,12 +25,16 @@ def fake_nodes(monkeypatch):
 
 
 def _install_model(hub, *, bytes_: int = 8_000_000_000, layers: int = 40, ctx_max: int = 8192):
+    # il motore non e' piu' simulato: il job richiede un file GGUF reale su disco
+    target = hub.paths.models_dir / "test" / f"{MODEL_ID}.gguf"
+    build_gguf(target, n_layers=layers, ctx_max=ctx_max)
     record = make_model_record(
         MODEL_ID,
         n_layers=layers,
         hidden=4096,
         bytes_=bytes_,
         ctx_max=ctx_max,
+        path=str(target),
     )
     hub.models._upsert(record)
     return record

@@ -1,4 +1,4 @@
-"""Test di sicurezza: autenticazione nodi, control plane, bind, segreti, input ostili."""
+﻿"""Test di sicurezza: autenticazione nodi, control plane, bind, segreti, input ostili."""
 
 from __future__ import annotations
 
@@ -55,17 +55,39 @@ async def test_prepare_porta_non_valida(node_state, node_api):
     assert response.json()["error"]["code"] == "E_PORT_IN_USE"
 
 
+class _FakeRpcSupervisor:
+    """Supervisore RPC fittizio: registra avvii/stop senza processi reali."""
+
+    def __init__(self) -> None:
+        self.started: list[dict] = []
+        self.stopped: list[tuple[str, bool]] = []
+
+    def start(self, **kwargs) -> None:
+        self.started.append(dict(kwargs))
+
+    def stop(self, job_id: str, *, force: bool = False) -> None:
+        self.stopped.append((job_id, force))
+
+    def renew(self, job_id: str, lease_s: int) -> None:
+        pass
+
+
 @pytest.mark.asyncio
-async def test_prepare_simulato_e_stop(node_state, node_api):
+async def test_prepare_nodo_e_stop(node_state, node_api):
     node_state.psk = "a" * 64
+    node_state.rpc = _FakeRpcSupervisor()
     headers = {"Authorization": f"Bearer {node_state.psk}"}
     prepared = await node_api.post(
         "/node/prepare", json={"job_id": "j1", "port": 59052, "device": "cpu"}, headers=headers
     )
     assert prepared.status_code == 200
-    assert prepared.json()["source"] == "simulated"
+    payload = prepared.json()
+    assert payload["source"] == "measured"
+    assert payload["engine"] == "llamacpp"
+    assert payload["job_id"] == "j1"
     stopped = await node_api.post("/node/stop", json={"job_id": "j1"}, headers=headers)
     assert stopped.status_code == 200
+    assert node_state.rpc.stopped == [("j1", False)]
 
 
 # ---------------------------------------------------- control plane -------
@@ -179,7 +201,7 @@ async def test_stop_ripetuto_non_rompe(hub_api):
     job = (
         await hub_api.post(
             "/v1/chat/completions",
-            json={"model": "demo-simulato", "messages": [{"role": "user", "content": "x"}], "max_tokens": 4},
+            json={"model": "modello-test", "messages": [{"role": "user", "content": "x"}], "max_tokens": 4},
         )
     ).json()
     job_id = job["meshai"]["job_id"]
@@ -281,3 +303,4 @@ def test_nodo_dimentica_la_psk_quando_revocato(node_state):
     saved = json.loads(node_state.paths.node_state_file.read_text(encoding="utf-8"))
     assert saved["psk"] == ""
     assert saved["hub_url"] == ""
+

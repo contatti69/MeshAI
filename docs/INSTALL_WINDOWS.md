@@ -1,13 +1,15 @@
 # Installazione su Windows
 
-**Sistemi**: Windows 10/11 x64 · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
+**Sistemi**: Windows 10/11 x64 · **Versione**: 0.4.0 · **Python richiesto**: 3.11+
+(solo per l'installazione dai sorgenti e la variante wheel)
 
 > **Stato**: installazione **dai sorgenti verificata** in questo ambiente
-> (Windows, Python 3.13.2, venv). `meshai` e `python -m meshai` **funzionano**.
-> Gli installer `.exe`/portable sono script presenti in `packaging/`, ma
-> **nessuna build è stata prodotta o firmata** qui. La suite (248 test) gira
-> con `.venv\Scripts\python.exe -m pytest tests -q`. Stato aggiornato:
-> [`../README.md`](../README.md).
+> (Windows 10, Python 3.13.2, venv). `meshai` e `python -m meshai` **funzionano**.
+> La **variante manuale** (eseguibile unico `MeshAI-0.4.0-windows-x64-standalone.exe`)
+> è stata **costruita e verificata** qui: avvio, GUI, `/api/status` e motore
+> attivo. L'installer Inno Setup non è stato prodotto né firmato. La suite
+> (293 test) gira con `.venv\Scripts\python.exe -m pytest tests -q`. Stato
+> aggiornato: [`../README.md`](../README.md).
 
 ---
 
@@ -62,7 +64,7 @@ python -c "from meshai.errors import all_error_codes; print(len(list(all_error_c
 Suite di test (dalla radice del repo, con il venv attivo):
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q     # 248 passed
+.venv\Scripts\python.exe -m pytest tests -q     # 293 passed
 ```
 
 Primo avvio:
@@ -85,21 +87,60 @@ meshai pair --code 12345678 --hub http://192.168.1.10:8789
 meshai node
 ```
 
-Nota: senza un engine pack installato il motore è `mock` (simulato) e la chat
-usa il modello `demo-simulato`. È sufficiente per verificare il flusso, non per
-misurare prestazioni.
+Nota: all'avvio l'hub scarica, verifica con `sha256` ed **attiva da solo** l'engine
+pack pinnato per la tua piattaforma (su questa macchina: pack Vulkan `b12977`).
+Finché il pack manca il motore è dichiarato **non disponibile**
+(`source="missing-pack"`) e i job falliscono con `E_BACKEND_UNAVAILABLE`: non ci
+sono risposte simulate né un modello demo da usare in attesa. Lo stato è visibile
+in Home (riquadro del motore) e nel badge della barra alta.
 
-## 3. Installazione dal pacchetto (script presenti, nessuna build eseguita)
+## 3. Installazione dal pacchetto
+
+La release esiste in due varianti che convivono: **auto installante** (installer
+o wheel applicata dai nodi in LAN) e **manuale** (un solo eseguibile che contiene
+tutto).
+
+### 3.1 Variante auto installante
 
 | Artefatto | Uso |
 |---|---|
-| `MeshAI-0.2.5-setup.exe` (Inno Setup) | installazione classica, voce Start Menu, disinstaller |
-| `MeshAI-0.2.5-portable.zip` | estrazione in una cartella, nessuna installazione |
+| `MeshAI-0.4.0-setup.exe` (Inno Setup) | installazione classica, voce Start Menu, disinstaller |
+| `meshai-0.4.0-py3-none-any.whl` | aggiornamento dei nodi in LAN: la wheel viene pubblicata dall'hub e applicata da sola (`updates.mode`) |
 
-Non esistono ancora: nessun pacchetto è stato prodotto o firmato. Finché non
-c'è firma del codice, SmartScreen può mostrare «Windows ha protetto il PC»:
-questa è la situazione attesa per una build non firmata e va documentata, non
+L'installer Inno Setup **non è ancora prodotto né firmato** in questo ambiente.
+Finché non c'è firma del codice, SmartScreen può mostrare «Windows ha protetto
+il PC»: è la situazione attesa per una build non firmata e va documentata, non
 aggirata con istruzioni che disattivano la protezione.
+
+### 3.2 Variante manuale — eseguibile unico (nessun Python richiesto)
+
+Artefatto: **`MeshAI-0.4.0-windows-x64-standalone.exe`** (circa 23 MB). Contiene
+interprete Python, dipendenze, GUI e manifest: **non** va installato e **non**
+serve Python sul PC.
+
+1. Copia l'eseguibile dove vuoi (per esempio `D:\MeshAI\MeshAI.exe`); non serve
+   amministratore.
+2. Doppio clic: si apre una finestra console con i log e il browser su
+   `http://127.0.0.1:8788/`. Chiudi la finestra console per fermare MeshAI.
+3. Per un secondo PC usa **lo stesso eseguibile** con il sottocomando nodo:
+
+```powershell
+MeshAI-0.4.0-windows-x64-standalone.exe node --hub http://192.168.1.10:8789
+```
+
+4. La CLI è nello stesso file: `... version`, `... diag`, `... models list`,
+   `... release list`, `... install` (avvio automatico + icona desktop),
+   `... uninstall`.
+
+Note della variante manuale:
+
+- I modelli GGUF e l'engine pack **non** sono nell'eseguibile: si scaricano al
+  primo avvio con verifica `sha256` (come per ogni variante).
+- Il primo avvio è più lento (~5 s) perché il file si estrae in `%TEMP%`; i
+  successivi ~3 s.
+- La finestra console è voluta: mostra log e stato. Per un avvio silenzioso e
+  l'integrazione con Start Menu usa la variante auto installante.
+- Disinstallazione: elimina l'eseguibile; i dati restano nei percorsi del punto 4.
 
 ## 4. Percorsi usati (nessuna scrittura in `Program Files` a runtime)
 
@@ -185,7 +226,8 @@ oppure attendi l'esito della spike.
 
 **Dagli installer** (quando saranno prodotti): Impostazioni di Windows → App →
 MeshAI → Disinstalla, oppure `meshai service uninstall` prima di rimuovere il
-programma. I dati restano: cancellali da `%LOCALAPPDATA%\MeshAI`,
+programma. **Variante manuale**: elimina l'eseguibile (e, se l'hai attivato,
+`MeshAI.exe uninstall`). I dati restano: cancellali da `%LOCALAPPDATA%\MeshAI`,
 `%APPDATA%\MeshAI` e `%USERPROFILE%\MeshAI\models` solo se lo vuoi.
 
 Dai sorgenti: disattiva il venv ed elimina la cartella `.venv`; i dati utente
@@ -204,7 +246,7 @@ restano nei percorsi del punto 4.
 | `E_AUTH` sul nodo | PSK revocata o pairing incompleto | rifai il pairing |
 | `E_VRAM_INSUFFICIENT` | modello troppo grande per lo stage | riduci ctx/layer o usa single-node |
 | L'antivirus blocca `rpc-server` | binario non firmato | verifica lo `sha256` dell'engine pack e consenti il file |
-| «motore simulato attivo» | nessun engine pack installato | è lo stato attuale: installa un engine pack verificato per l'inferenza reale |
+| «LLAMA.CPP DA INSTALLARE» o `E_BACKEND_UNAVAILABLE` | nessun engine pack installato o download non riuscito | lascia completare l'installazione automatica all'avvio, oppure premi *Installa motore* in Home (sha256 verificato) |
 
 Log: `%LOCALAPPDATA%\MeshAI\logs\`. Diagnosi: `meshai diag`.
 
@@ -220,6 +262,7 @@ Su Windows crea il task `MeshAI-hub` (o, se `schtasks` è bloccato dai criteri,
 una scorciatoia nella cartella Startup) e un'icona `.lnk` sul desktop con icona
 generata dall'app; MeshAI parte senza console. L'installer Windows seleziona di
 default entrambe le voci. Su Linux/macOS crea `meshai.desktop` / `MeshAI.command`.
-La release corrente (`0.2.5`) include `meshai release publish|list|unpublish` e
-`meshai update status|apply` per gli aggiornamenti automatici dei nodi in LAN.
+La release corrente (`0.4.0`) include `meshai release publish|list|unpublish` e
+`meshai update status|apply` per gli aggiornamenti automatici dei nodi in LAN, e
+l'eseguibile unico per l'installazione manuale (sezione 3.2).
 

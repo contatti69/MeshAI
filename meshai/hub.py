@@ -101,6 +101,8 @@ class HubServices:
     election: Any = None
     #: installazione/aggiornamento del motore (engine/installer.py)
     engine_installer: Any = None
+    #: motore iniettato (test/estensioni): se presente sostituisce `detect_engine`
+    engine_override: Any = None
     #: repository GGUF pubblici (repocatalog.py)
     repos: Any = None
     #: chat agentica (agent.py)
@@ -133,10 +135,11 @@ class HubServices:
                 "data plane RPC in chiaro: ammesso solo su LAN fidata. "
                 "I dati del prompt viaggiano non cifrati tra i tuoi PC."
             )
-        if self.engine_info.id == "mock" or not self.engine_info.available:
+        if not self.engine_info.available:
             warnings.append(
-                "motore simulato attivo (nessun modello reale): i job sono marcati "
-                "source=simulated finche' non installi un engine pack verificato"
+                "motore llama.cpp non disponibile: nessun engine pack verificato "
+                "installato. I job non partono finche' l'installazione non e' "
+                "completata (Home > Installa motore)"
             )
         if not is_loopback(self.binds.get("control_host", "127.0.0.1")):
             warnings.append(
@@ -286,16 +289,22 @@ class HubServices:
             "upstream_latest": (status.get("check") or {}).get("upstream_latest"),
             "update_available": status.get("update_available"),
             "channel": status.get("channel"),
+            "checked_at": (status.get("check") or {}).get("checked_at"),
             "notes": status.get("notes") or [],
             "engine_dir": status.get("engine_dir"),
         }
 
     def refresh_engine_backend(self) -> EngineInfo:
-        """Rilegge il motore da disco dopo un'installazione e aggiorna i servizi."""
-        info = detect_engine(self.config)
+        """Rilegge il motore da disco dopo un'installazione e aggiorna i servizi.
+
+        Con un motore iniettato (`engine_override`, usato dai test) si riusa
+        quello: l'ambiente di test non ha binari reali da rilevare su disco.
+        """
+        override = self.engine_override
+        info = override.detect() if override is not None else detect_engine(self.config)
         self.engine_info = info
         try:
-            backend = get_engine(self.config, self.paths, info)
+            backend = override if override is not None else get_engine(self.config, self.paths, info)
             info = backend.detect() if hasattr(backend, "detect") else info
             self.jobs.engine = backend
             self.jobs.engine_info = info
@@ -356,7 +365,7 @@ class HubServices:
             "free_gb": free_gb,
             "total_gb": (usage or {}).get("total_gb"),
             "suggested_max_gb": round(float(free_gb) * 0.8, 1) if free_gb else None,
-            "engine_ready": bool(self.engine_info.available and self.engine_info.id != "mock"),
+            "engine_ready": bool(self.engine_info.available and self.engine_info.id == "llamacpp"),
             "needs_setup": not bool(storage.confirmed),
         }
 
@@ -508,15 +517,58 @@ class HubServices:
         return tasks
 
     async def engine_maintenance(self) -> None:
-        if self.engine_installer is None:  # pragma: no cover
+        """All'avvio: installa il pack se manca, controlla gli aggiornamenti e
+        rende evidente (log + eventi + stato) quale motore e' stato attivato."""
+        installer = self.engine_installer
+        if installer is None:  # pragma: no cover
             return
         try:
-            await self.engine_installer.ensure_async()
+            current = installer.current()
+            logger.info(
+                "motore: manutenzione all'avvio (installazione se mancante, "
+                "controllo aggiornamenti)",
+                extra={
+                    "component": "engine",
+                    "detail": {
+                        "engine_dir": str(installer.engine_dir),
+                        "installed": (current or {}).get("build_id"),
+                        "auto_install": bool(self.config.engine.auto_install),
+                        "update_check": bool(self.config.engine.update_check),
+                    },
+                },
+            )
+            status = await installer.ensure_async()
+            state = (status or {}).get("state") or {}
+            if state.get("state") == "error":
+                logger.warning(
+                    "motore: installazione non riuscita",
+                    extra={
+                        "component": "engine",
+                        "detail": {
+                            "error_code": state.get("error_code"),
+                            "reason": state.get("error_detail") or state.get("message"),
+                        },
+                    },
+                )
+            self.refresh_engine_backend()
             info = self.engine_info
-            if info.available and info.id != "mock":
-                self.refresh_engine_backend()
-            elif self.engine_installer.current() is not None:
-                self.refresh_engine_backend()
+            detail = {
+                "engine": info.id,
+                "build": info.build_id,
+                "version": info.version,
+                "available": info.available,
+                "install_state": (self.engine_install_summary().get("state") or {}),
+            }
+            if info.available:
+                logger.info(
+                    "motore llama.cpp attivo all'avvio",
+                    extra={"component": "engine", "detail": detail},
+                )
+            else:
+                logger.warning(
+                    "motore llama.cpp non disponibile all'avvio: i job non partono",
+                    extra={"component": "engine", "detail": detail},
+                )
         except Exception:  # pragma: no cover - non blocca l'avvio dell'hub
             logger.exception("manutenzione del motore fallita")
 
@@ -1336,10 +1388,20 @@ class HubServices:
         *,
         channel: str = "stable",
         notes: str = "",
+        manual_path: str | None = None,
     ) -> dict[str, Any]:
-        """Pubblica una release e la annuncia a tutti gli hub della LAN."""
+        """Pubblica una release e la annuncia a tutti gli hub della LAN.
+
+        ``artifact_path`` è la variante **auto installante** (wheel applicata dai
+        nodi); ``manual_path`` è la variante **da installare a mano** (eseguibile
+        unico standalone) registrata nella stessa release.
+        """
         manifest = self.releases.publish(
-            version, artifact_path, channel=channel, notes=notes
+            version,
+            artifact_path,
+            channel=channel,
+            notes=notes,
+            manual=manual_path,
         )
         self.db.add_event(
             "release_published",
@@ -1347,6 +1409,7 @@ class HubServices:
                 "version": manifest.get("version"),
                 "channel": manifest.get("channel"),
                 "sha256": manifest.get("sha256"),
+                "manual_name": manifest.get("manual_name") or None,
             },
             actor="updates",
         )
@@ -1445,7 +1508,7 @@ class HubServices:
         # motore
         engine_dir = effective_engine_dir(self.config, self.paths)
         packs = installed_packs(engine_dir)
-        if self.engine_info.available and self.engine_info.id != "mock":
+        if self.engine_info.available:
             add(
                 "engine",
                 "ok",
@@ -1462,10 +1525,11 @@ class HubServices:
         else:
             add(
                 "engine",
-                "warn",
-                "nessun engine pack installato: motore simulato",
-                "i job funzionano con source=simulated; nessun modello reale caricato",
-                f"Aggiungi un engine pack verificato in {engine_dir} (vedi docs/INSTALL_*.md)",
+                "error",
+                "nessun engine pack llama.cpp installato",
+                "senza motore i job non partono (nessuna risposta simulata)",
+                f"Installa il motore da Home ('Installa motore') o riavvia MeshAI: "
+                f"il pack verificato viene scaricato in {engine_dir}",
             )
         # modelli
         models = self.models.installed()
@@ -1601,8 +1665,13 @@ def build_hub(
     paths: Paths | None = None,
     *,
     db: Database | None = None,
+    engine: Any = None,
 ) -> HubServices:
-    """Costruisce tutti i servizi dell'hub (usato da app, CLI e test)."""
+    """Costruisce tutti i servizi dell'hub (usato da app, CLI e test).
+
+    `engine` inietta un `EngineBackend` alternativo (test e estensioni): in quel
+    caso il motore non viene rilevato dai binari su disco.
+    """
     from .jobs import JobManager
 
     paths = paths or resolve_paths()
@@ -1633,10 +1702,38 @@ def build_hub(
     )
     registry = NodeRegistry(db, pairing)
     metrics = MetricsCollector(db)
-    engine_info = detect_engine(config)
+    engine_info = engine.detect() if engine is not None else detect_engine(config)
+    logger.info(
+        "motore rilevato all'avvio",
+        extra={
+            "component": "engine",
+            "detail": {
+                "engine": engine_info.id,
+                "build": engine_info.build_id,
+                "available": engine_info.available,
+                "source": engine_info.source,
+            },
+        },
+    )
     models = ModelStore(config, paths, db, engine_id=engine_info.id)
-    if engine_info.id == "mock":
-        models.ensure_demo_model()
+    # le versioni precedenti creavano il modello fittizio `demo-simulato`:
+    # il motore simulato non esiste piu', il record va rimosso (idempotente)
+    try:
+        models.purge_simulated_models()
+    except Exception:  # pragma: no cover - pulizia best effort
+        logger.debug("pulizia dei modelli simulati non riuscita", exc_info=True)
+    # i GGUF non-llama (qwen2, gemma2, ...) importati dalle versioni precedenti
+    # non dichiaravano n_layers/hidden: senza questi campi il planner rifiuta il
+    # job, quindi si rileggono i metadati dal file (idempotente)
+    try:
+        refreshed = models.refresh_metadata()
+        if refreshed:
+            logger.info(
+                "metadati GGUF riletti per i modelli installati",
+                extra={"component": "models", "detail": {"model_ids": refreshed}},
+            )
+    except Exception:  # pragma: no cover - best effort
+        logger.debug("rilettura dei metadati GGUF non riuscita", exc_info=True)
     local_manifest = build_manifest(
         LOCAL_NODE_ID,
         config,
@@ -1653,6 +1750,7 @@ def build_hub(
         registry,
         metrics,
         models,
+        engine=engine,
         local_node_id=LOCAL_NODE_ID,
     )
     watchdog = Watchdog(config, db, registry, jobs)
@@ -1687,6 +1785,7 @@ def build_hub(
         local_node_id=LOCAL_NODE_ID,
         releases=releases,
     )
+    services.engine_override = engine
     services.engine_installer = EngineInstaller(
         config,
         paths,

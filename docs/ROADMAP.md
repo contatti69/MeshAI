@@ -12,9 +12,11 @@ Legenda stato: **fatto** (verificato nel repo/test) · **parziale** · **da fare
 **non eseguito** (nessuna promessa prima dell'esito).
 
 Numeri di riferimento: **248 test verdi** (164 unit, 59 integrazione, 21
-sicurezza, 4 e2e) su Windows/Python 3.13.2 con motore `mock`; smoke E2E reale
-hub+nodo in loopback (con auto-auth locale senza codice); GUI verificata in
-browser headless. Dettagli in
+sicurezza, 4 e2e) su Windows/Python 3.13.2 (la suite inietta un motore di test,
+`tests/fake_engine.py`, perché il prodotto non ha un motore simulato); smoke E2E
+reale hub+nodo in loopback (con auto-auth locale senza codice) e **inferenza
+reale in single-node** con llama.cpp e un GGUF vero (48 tok/s `measured`); GUI
+verificata in browser headless. Dettagli in
 [`TESTING.md`](TESTING.md).
 
 ---
@@ -61,41 +63,49 @@ Manca: la verifica su due macchine fisiche.
 un nodo `pending` non riceve job; la revoca funziona e non è aggirabile. Oggi:
 eseguita in loopback, non su due PC.
 
-### M2 — Spike engine cross-platform · **non eseguita (bloccante)**
+### M2 — Spike engine cross-platform · **parziale: single-node verificato, cross-OS no**
 
 Verifica reale di llama.cpp RPC tra OS e hardware della matrice: build pinning,
 porte/firewall, streaming, stop, pulizia. Report in `docs/TESTING.md` e decisioni
 chiuse (§29).
 **Accettazione**: ogni cella della matrice ha un esito misurato o «non
-supportato». Oggi: nessuna cella misurata → nessuna promessa cross-platform.
-Il backend `llamacpp` è implementato (comandi, health, streaming, stop) ma non è
-mai stato eseguito con binari e pesi reali.
+supportato». Oggi: nessuna cella cross-OS misurata → nessuna promessa
+cross-platform.
+Il backend `llamacpp` (comandi, health, streaming, stop) è stato eseguito con
+binari e pesi reali **in single-node** su questa macchina (pack Vulkan `b12977`,
+Qwen2.5-3B-Instruct Q4_K_M: 48 tok/s `measured`, SSE, stop e report senza orfani);
+il PP tra due macchine resta da eseguire.
 
 ### M3 — Modelli: catalogo, download, stima · **fatto lato codice e test**
 
-Fatto: `gguf.py` (metadati reali), `models_store.py` (catalogo, import, verifica,
-sidecar, modello `demo-simulato`), `downloader.py` (ripresa + `sha256`),
+Fatto: `gguf.py` (metadati reali, con il prefisso dell'architettura per
+`qwen2`/`gemma2`/…), `models_store.py` (catalogo, import, verifica, sidecar,
+pulizia dei record fittizi `builtin:simulated`, rilettura dei metadati all'avvio),
+`downloader.py` (ripresa + `sha256`),
 `catalog/models.json`, API `/api/models*`, CLI `models …`, pagina Modelli.
 Test: import e sidecar, file corrotto, licenza obbligatoria prima del download,
-stima per nodo, checksum.
+stima per nodo, checksum, metadati non-`llama`.
 Manca: un download reale da Internet in questo ambiente (i test usano fixture e
-mock); la verifica su un GGUF grande reale.
+server HTTP finti); la verifica su un GGUF grande reale.
 **Accettazione**: download/import/verifica funzionano; le stime sono dichiarate
 (`source`); i file corrotti sono rifiutati (`E_CHECKSUM_MISMATCH`). Oggi:
 soddisfatta a livello di codice e test.
 
-### M4 — Backend llama.cpp, job single + PP · **fatto lato codice e test, non su hardware**
+### M4 — Backend llama.cpp, job single + PP · **fatto lato codice e test; verificato in single-node**
 
-Fatto: `engine/` (interfacce, `llamacpp`, `rpc`, `packs`, **`mock` simulato**),
+Fatto: `engine/` (interfacce, `llamacpp`, `rpc`, `packs`, `installer`: **unico
+backend llama.cpp da engine pack verificato, nessun motore di riserva**),
 `planner.py`, `jobs.py` (prepare → running → stop, degrado, riconciliazione),
 `metrics.py`, `report.py`, `/v1` (models, chat/completions con SSE, completions,
 embeddings), `/api/plan`, `/api/jobs*`, `/api/bench`, CLI `chat|jobs|plan|bench`,
 GUI Chat e Job.
-Verificato: job PP su nodi finti, chat SSE e non-stream, stop, report, degrado.
-Manca: **qualunque verifica su hardware reale**: il motore `llamacpp` non è mai
-stato eseguito con pesi reali.
+Verificato: job e chat reali in single-node (48 tok/s `measured`, SSE, stop,
+report, nessun orfano) e job PP su nodi finti, degrado.
+Manca: **il PP su due macchine reali**: la catena `llama-server --rpc` +
+`rpc-server` tra host diversi non è mai stata eseguita.
 **Accettazione**: scenari S1/S2; chat distribuita; stop senza orfani; report.
-Oggi: soddisfatta con motore mock e nodi finti, non con macchine reali.
+Oggi: soddisfatta in single-node con hardware e pesi reali; distribuito solo con
+nodi finti.
 
 ### M5 — Resilienza, watchdog, degrado · **fatto lato codice e test**
 
@@ -117,7 +127,8 @@ Fatto: `metrics.py` (serie con `source`, baseline, speedup solo con baseline),
 Test: speedup con/senza baseline, aggregati e storico, report nei tre formati.
 **Accettazione**: nessun numero senza fonte; confronto con baseline dove
 possibile; «non confrontabile» dichiarato altrove. Oggi: soddisfatta; con il
-motore mock i valori sono `simulated`, non prestazioni.
+motore reale i valori sono `measured`, ma finora esiste una sola misura
+single-node (48 tok/s) e nessuna baseline distribuita.
 
 ### M7 — UI completa, i18n, accessibilità · **fatto (tray escluso)**
 
@@ -166,12 +177,12 @@ checksum.
 | F1 | Installazione pulita su Windows, Linux, macOS; avvio con doppio clic; disinstallazione pulita | **non soddisfatto**: nessun installer buildato; solo install dai sorgenti |
 | F2 | Collegamento in meno di 1 minuto: **in locale automatico senza codice**, per il remoto con codice/QR; nodo pending/approvato/revocato; nessun account, nessuna telemetria | **soddisfatto in loopback** (smoke reale + test); non su due PC fisici |
 | F3 | Modello: download con ripresa e `sha256`, import locale, stima memoria, licenza accettata | **soddisfatto lato codice/test**; download di rete reale non eseguito qui |
-| F4 | Un solo modello distribuito su ≥2 nodi: `/v1` streaming, id virtuale in `/v1/models`, chat GUI, output corretto | **soddisfatto con motore mock** e nodi finti; non con pesi reali |
-| F5 | Topologie: single (fallback), PP (MVP), TP/replica (v1); planner spiega scelta e motivi di scarto | **parziale**: single e PP implementati e testati; TP/replica assenti |
-| F6 | Job create/status/stop/kill; stati visibili; stop ≤ 5 s; nessun orfano | **soddisfatto lato codice e test**; il tempo ≤ 5 s non è misurato su motore reale |
+| F4 | Un solo modello distribuito su ≥2 nodi: `/v1` streaming, id virtuale in `/v1/models`, chat GUI, output corretto | **parziale**: streaming e chat corretti con pesi reali in single-node; il distribuito su ≥2 nodi è provato solo con nodi finti |
+| F5 | Topologie: single (fallback), PP (MVP), TP/replica (v1); planner spiega scelta e motivi di scarto | **parziale**: single e PP implementati, single verificato con pesi reali; TP/replica assenti |
+| F6 | Job create/status/stop/kill; stati visibili; stop ≤ 5 s; nessun orfano | **soddisfatto lato codice e test**; stop reale verificato in single-node senza orfani; il tempo ≤ 5 s non è cronometrato |
 | F7 | Guasto: nodo spento → rilevato ≤ 30 s, degrado dichiarato, report | **coperto con nodi finti**; soglia reale non misurata |
 | F8 | Diagnosi con semafori e rimedi copiabili; `meshai diag` con exit code corretto | **soddisfatto**; la CLI richiede l'hub attivo |
-| F9 | Misure: tok/s, TTFT, TPOT, load, rete, VRAM/RAM; baseline vs distribuito; export; «non confrontabile» | **implementato e testato**; nessun valore reale, mock `simulated` |
+| F9 | Misure: tok/s, TTFT, TPOT, load, rete, VRAM/RAM; baseline vs distribuito; export; «non confrontabile» | **implementato e testato**; un solo valore reale (48 tok/s single-node, `measured`), nessuna baseline distribuita |
 | F10 | i18n it/en completa; nessuna risorsa esterna; funziona offline | **soddisfatto per la GUI** (it/en, asset locali) |
 
 ### Sicurezza/privacy
@@ -191,7 +202,7 @@ checksum.
 | Q2 | Pacchetti 3 OS con checksum, versione coerente, engine pack verificati, `release_check` verde | **non soddisfatto**: packaging presente, nessuna build prodotta |
 | Q3 | Documentazione: README, INSTALL per OS, USER_GUIDE it/en, ARCHITECTURE, PROTOCOL, SECURITY, TESTING, CHANGELOG, ROADMAP | **soddisfatto** (questo set, aggiornato allo stato reale) |
 | Q4 | Nessun numero inventato: dove manca la misura c'è `null` + motivo | **rispettato** |
-| Q5 | Demo §0.1 eseguita e registrata nel report di release | **solo loopback** con motore mock; due PC non eseguita |
+| Q5 | Demo §0.1 eseguita e registrata nel report di release | **solo loopback**: smoke senza motore (nessuna risposta simulata) e inferenza reale single-node; due PC non eseguita |
 
 ---
 
@@ -199,14 +210,14 @@ checksum.
 
 | Decisione | Default proposto | Stato |
 |---|---|---|
-| Motore MVP | llama.cpp (GGUF) | confermato come scelta, non verificato su hardware |
-| Topologia MVP | single + PP | implementata; da confermare con misure |
+| Motore MVP | llama.cpp (GGUF) | confermato: unico backend, eseguito con pesi reali in single-node |
+| Topologia MVP | single + PP | implementata; da confermare con misure distribuite |
 | GUI | browser locale + launcher; WebView nativa in v1 | browser locale implementato e verificato |
 | TLS | off nel MVP, opzionale in v1 | valido, rischio documentato |
 | Scoperta | mDNS spento, inserimento manuale | implementato (spento di default) |
 | Hub anche nodo | sì, default | implementato (`local-hub`) |
 | Preemption | `deny` di default | config presente, scheduler assente |
-| Modello per la demo | 8B Q4 (o 3B per CI) | da verificare con la memoria reale |
+| Modello per la demo | 8B Q4 (o 3B per CI) | verificato con un 3B Q4_K_M in single-node su 6 GB di VRAM |
 | Nome/branding | `MeshAI` (provvisorio) | valido |
 | Cross-OS PP | ammesso solo se backend e build coincidono | subordinato alla spike |
 | Metal su macOS | abilitato solo se la spike lo conferma | subordinato alla spike |
@@ -252,11 +263,12 @@ checksum.
 1. Piano di progetto: questa roadmap + piano operativo. **Fatto.**
 2. Scheletro e M0 committato, con CI minima sui 3 OS. **Fatto lato codice/test;
    CI definita, non eseguita.**
-3. Spike M2 documentata **prima** di promettere backend cross-platform. **Da
-   fare: bloccante.**
+3. Spike M2 documentata **prima** di promettere backend cross-platform.
+   **Parziale: eseguita in single-node con pesi reali; la parte cross-OS e
+   distribuita resta da fare (bloccante per le promesse multi-macchina).**
 4. MVP M1–M6: pairing, modelli, llama.cpp, single+PP, chat, `/v1`, resilienza,
-   misure; demo S1/S2 funzionante. **Fatto con motore mock e nodi finti; manca
-   l'hardware reale.**
+   misure; demo S1/S2 funzionante. **Fatto con inferenza reale in single-node e
+   con nodi finti per il PP; manca il distribuito su due macchine.**
 5. M7–M8: UI completa, it/en, servizi, installer 3 OS, engine pack, CI. **UI e
    servizi fatti; installer/engine pack reali da buildare.**
 6. M9/v1: TP/replica (solo se la spike lo conferma), quote/priorità, TLS

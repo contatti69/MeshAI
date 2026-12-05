@@ -37,7 +37,7 @@ def build_report(db: Database, job: JobView, *, metrics_summary: dict[str, Any] 
             for event in events
         ],
         "notes": [
-            "Le misure riportano sempre 'source': measured | simulated | heuristic.",
+            "Le misure riportano sempre 'source': measured | heuristic.",
             "Valori null = metrica non misurabile (motivo nei notes delle misure).",
         ],
     }
@@ -137,7 +137,7 @@ def export_csv(report: dict[str, Any]) -> str:
     measures = report.get("measures", {})
     rows = ["metrica,valore,unita',fonte"]
     for metric, value in measures.items():
-        if metric in ("per_node", "sources", "notes", "job_id", "simulated"):
+        if metric in ("per_node", "sources", "notes", "job_id"):
             continue
         source = (measures.get("sources") or {}).get(metric, "null")
         rows.append(f"{metric},{'' if value is None else value},,{source}")

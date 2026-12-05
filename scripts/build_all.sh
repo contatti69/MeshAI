@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # build_all.sh - build PyInstaller di MeshAI per Linux/macOS (hub + nodo),
-# archivi tar.gz e checksum SHA256SUMS (cap. 15.1).
+# eseguibile unico (variante manuale), archivi tar.gz e checksum SHA256SUMS.
 #
 # Uso:
 #   bash scripts/build_all.sh [--version X.Y.Z] [--python PATH]
 #                             [--clean] [--skip-hub] [--skip-node]
-#                             [--skip-check] [--no-archive]
+#                             [--skip-standalone] [--skip-check] [--no-archive]
 #
 # Output:
 #   dist/MeshAI-Hub/                        bundle hub (one-folder)
 #   dist/MeshAI-Node/                       bundle nodo
+#   dist/MeshAI-<ver>-<os>-<arch>-standalone  eseguibile unico (manuale)
 #   dist/MeshAI-Hub-<ver>-<os>-<arch>.tar.gz
 #   dist/MeshAI-Node-<ver>-<os>-<arch>.tar.gz
 #   dist/SHA256SUMS
@@ -26,6 +27,7 @@ PYTHON=""
 CLEAN=0
 SKIP_HUB=0
 SKIP_NODE=0
+SKIP_STANDALONE=0
 SKIP_CHECK=0
 NO_ARCHIVE=0
 
@@ -39,9 +41,10 @@ while [ $# -gt 0 ]; do
     --clean)      CLEAN=1; shift ;;
     --skip-hub)   SKIP_HUB=1; shift ;;
     --skip-node)  SKIP_NODE=1; shift ;;
+    --skip-standalone) SKIP_STANDALONE=1; shift ;;
     --skip-check) SKIP_CHECK=1; shift ;;
     --no-archive) NO_ARCHIVE=1; shift ;;
-    -h|--help)    sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help)    sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "opzione sconosciuta: $1" ;;
   esac
 done
@@ -108,6 +111,22 @@ build_one() {
 
 mkdir -p dist
 
+# --- eseguibile unico (variante manuale della release) ----------------------
+# portable.spec produce dist/MeshAI: un solo file con interprete, dipendenze e
+# GUI, senza installazione. Qui lo rinomina con versione e piattaforma.
+if [ "$SKIP_STANDALONE" -eq 0 ]; then
+  build_one packaging/pyinstaller/portable.spec "MeshAI (eseguibile unico)"
+  if [ -f dist/MeshAI ]; then
+    standalone="dist/MeshAI-${VERSION}-${PLATFORM_TAG}-standalone"
+    rm -f "$standalone"
+    mv dist/MeshAI "$standalone"
+    chmod +x "$standalone"
+    log "eseguibile unico: $standalone"
+  else
+    printf '!! eseguibile unico non trovato: build PyInstaller incompleta\n' >&2
+  fi
+fi
+
 if [ "$NO_ARCHIVE" -eq 0 ]; then
   for bundle in MeshAI-Hub MeshAI-Node; do
     if [ ! -d "dist/$bundle" ]; then
@@ -151,6 +170,7 @@ else
 fi
 
 log "build completata: MeshAI $VERSION ($PLATFORM_TAG)"
-printf '  bundle  : dist/MeshAI-Hub, dist/MeshAI-Node\n'
-printf '  deb     : bash packaging/linux/deb/build_deb.sh\n'
-printf '  dmg     : bash packaging/macos/build_dmg.sh\n'
+printf '  bundle    : dist/MeshAI-Hub, dist/MeshAI-Node\n'
+printf '  standalone: dist/MeshAI-%s-%s-standalone (eseguibile unico)\n' "$VERSION" "$PLATFORM_TAG"
+printf '  deb       : bash packaging/linux/deb/build_deb.sh\n'
+printf '  dmg       : bash packaging/macos/build_dmg.sh\n'

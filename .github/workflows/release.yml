@@ -165,6 +165,7 @@ jobs:
             dist/*.deb
             dist/*.dmg
             dist/*.tar.gz
+            dist/*-standalone
 
   release:
     name: bozza di release
@@ -213,16 +214,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          files="$(ls dist/*.exe dist/*.zip dist/*.deb dist/*.dmg dist/*.tar.gz 2>/dev/null || true)"
+          files="$(ls dist/*.exe dist/*.zip dist/*.deb dist/*.dmg dist/*.tar.gz dist/*-standalone 2>/dev/null || true)"
           if [ -z "$files" ]; then
             echo "::error::nessun pacchetto da allegare"
             exit 1
           fi
           notes="Release MeshAI ${{ needs.check.outputs.version }}.
 
-          Artefatti: setup Windows, portable zip, .deb + tar.gz Linux, .dmg macOS.
-          Checksum: SHA256SUMS. Gli engine pack (CPU/CUDA/Vulkan/Metal) si
-          scaricano al primo avvio con verifica sha256.
+          Due varianti: (1) auto installante — setup Windows / wheel pubblicata
+          dall'hub e applicata dai nodi in LAN; (2) manuale — eseguibile unico
+          *-standalone[.exe] con tutto incluso (nessun Python richiesto).
+          Altri artefatti: portable zip, .deb + tar.gz Linux, .dmg macOS.
+          Checksum: SHA256SUMS. Gli engine pack (CPU/CUDA/Vulkan/Metal) e i
+          modelli GGUF non sono nei pacchetti: si scaricano al primo avvio con
+          verifica sha256.
 
           Compatibilita': app ${{ needs.check.outputs.version }} · protocollo 1."
           # shellcheck disable=SC2086

@@ -1,0 +1,51 @@
+Eseguibile unico - variante manuale della release (Windows 10, 2026-12-05)
+==========================================================================
+
+Artefatto: dist/MeshAI.exe, copiato come
+MeshAI-0.4.0-windows-x64-standalone.exe (variante MANUALE della release).
+Costruzione: python -m PyInstaller --clean --noconfirm packaging/pyinstaller/portable.spec
+Contenuto: interprete Python 3.13.2 (one-file), dipendenze, GUI e manifest di
+catalogo/engine. NON contiene modelli GGUF ne' l'engine pack: si scaricano al
+primo avvio con verifica sha256 (cap. 15.1). "Tutto compreso" = non serve
+installare Python o dipendenze.
+
+1) File prodotto
+   nome......: MeshAI-0.4.0-windows-x64-standalone.exe
+   dimensione: 23004953 byte (~22 MB)
+   sha256....: d05dc2d6e8f5e32ebb444f54fda59b6fbdfd85c0e7518748689d097c60a7bf79
+
+2) CLI dallo stesso eseguibile
+   $ MeshAI.exe version
+   MeshAI 0.4.0 (protocollo 1)
+   MIT - nessuna telemetria, nessun account, local-first
+
+3) Avvio dell'hub da un solo file
+   Home isolata (MESHAI_HOME temporaneo, engine pack gia' presente sul PC),
+   GUI su 127.0.0.1:8898 e control plane su 127.0.0.1:8899:
+   $ MeshAI.exe start --no-browser --port 8898
+   STATUS  version=0.4.0 role=hub mode=lan engine=llamacpp
+           build=b12977-win-x64-vulkan available=True source=engine-pack
+   GUI     http=200 bytes=4762 (index.html) - static_js=200/14570 (app.js)
+   RELEASES current=0.4.0 latest=(nessuna) manual=(nessuna)
+   PROCESSI MeshAI rimasti dopo lo stop: 0
+
+4) Variante manuale pubblicata insieme all'auto installante (prova funzionale)
+   Su una home isolata, con file di prova (non la release reale):
+   $ MeshAI.exe release publish 0.4.6 \
+       --artifact meshai-0.4.6-py3-none-any.whl \
+       --manual   MeshAI-0.4.6-windows-x64-standalone.exe \
+       --channel patch --notes "test manuale 0.4.6"
+   Nuova release 0.4.6 disponibile ... - variante manuale: MeshAI-0.4.6-windows-x64-standalone.exe
+   La copia locale release-copies/0.4.6/ contiene ENTRAMBI gli artefatti, il
+   release.json con manual_name/manual_sha256/manual_size_bytes/manual_kind
+   ("standalone-exe") e SHA256SUMS.txt con due righe verificabili.
+   La variante manuale non entra nell'aggiornamento automatico dei nodi: per il
+   canale LAN resta la wheel (auto installante).
+
+Limiti dichiarati
+- Avvio a freddo dell'eseguibile one-file: ~5 s (estrazione in %TEMP%); a caldo ~3 s.
+- La finestra console e' voluta nella variante manuale: mostra i log e chiuderla
+  ferma MeshAI. L'installer della variante auto installante resta senza console.
+- Il nodo si avvia con lo stesso file: MeshAI.exe node --hub http://IP:8789
+  (non eseguito in questa sessione: richiede un secondo PC o un hub raggiungibile).
+- Build non firmata: SmartScreen puo' chiedere una conferma al primo avvio.

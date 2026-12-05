@@ -16,7 +16,7 @@ parte del modello. Nessun cloud, nessun account, nessuna telemetria.
 - **Una sola AI**: chi usa la chat o l'API non deve sapere su quante macchine
   sta girando il modello.
 
-> ⚠️ **Stato (snapshot 2026-12-05, release 0.3.0)**: la **Parte I — Core LAN è
+> ⚠️ **Stato (snapshot 2026-12-05, release 0.4.0)**: la **Parte I — Core LAN è
 > completa e verificata a livello di codice e di test**. Esistono hub, API `/v1`
 > e `/api`, control plane, agente nodo, CLI, GUI con **11 pagine** (incluse la
 > **scansione della rete locale**, la **rete di disponibilità**, le **release in
@@ -25,10 +25,20 @@ parte del modello. Nessun cloud, nessun account, nessuna telemetria.
 > all'accesso e icona sul desktop**, copia locale delle release sul PC, **motore
 > installato e aggiornato da solo**, **repository GGUF collegati**,
 > **suggerimenti per categoria hardware con tok/s stimati**, packaging e
-> **290 test verdi**. **Non** sono stati eseguiti: spike M2 con pesi reali,
-> build PyInstaller/installer, matrice T1–T6 su due macchine, federazione
-> (Parte II). Senza engine pack il motore è `mock` (simulato,
-> `source=simulated`). Questo documento è uno snapshot: vedi
+> **293 test verdi**. La release ha **due varianti**: quella **auto installante**
+> (wheel pubblicata dall'hub e applicata dai nodi) e quella **manuale** con
+> l'**eseguibile unico `MeshAI-<ver>-windows-x64-standalone.exe`**, costruito e
+> verificato qui (avvio, GUI, API, motore attivo). **Non** sono stati eseguiti:
+> spike M2 come definita (matrice cross-OS), build one-folder hub/nodo, installer
+> Inno Setup firmato e pacchetti `.deb`/`.dmg`, matrice T1–T6 su due macchine,
+> federazione (Parte II). L'**inferenza reale** è stata invece eseguita in
+> single-node su questa macchina (Windows, GTX 1060 6 GB, pack Vulkan `b12977`,
+> Qwen2.5-3B-Instruct Q4_K_M: **48 tok/s misurati**, `source=measured`). Il
+> motore è **solo llama.cpp da un engine pack verificato**: l'hub lo scarica,
+> verifica e attiva da solo all'avvio e, finché manca, lo dichiara
+> `available=false` con `source="missing-pack"` e i job falliscono con
+> `E_BACKEND_UNAVAILABLE` — **non esistono risposte simulate né modelli demo**.
+> Questo documento è uno snapshot: vedi
 > [Stato reale](#stato-reale-del-progetto).
 
 ---
@@ -50,7 +60,7 @@ questa documentazione.
 
 | Componente | File | Cosa c'è davvero |
 |---|---|---|
-| Metadati e protocollo | `meshai/__init__.py` | `__version__ = "0.3.0"`, `PROTOCOL_VERSION = 1`, `APP_NAME`, `APP_ID` |
+| Metadati e protocollo | `meshai/__init__.py` | `__version__ = "0.4.0"`, `PROTOCOL_VERSION = 1`, `APP_NAME`, `APP_ID` |
 | Avvio `python -m meshai` | `meshai/__main__.py` | entry point che inoltra alla CLI: `python -m meshai start\|node\|version\|…` |
 | Errori tipizzati | `errors.py` | **49 codici `E_*`** con testo it/en, rimedio copiabile, `http_status`, `retryable` |
 | Percorsi per OS | `paths.py` | Windows/Linux/macOS, override `MESHAI_HOME`/`MESHAI_CONFIG`/`MESHAI_MODELS`, scritture atomiche, `0600` |
@@ -65,7 +75,7 @@ questa documentazione.
 | Registro nodi | `registry.py` | stato runtime, heartbeat, RTT/throughput misurati, `sweep`, sovranità, snapshot |
 | Hardware | `hardware.py` | CPU/RAM/GPU/disco/rete (psutil, NVML, rocm-smi, system_profiler), `build_manifest`, `hardware_score` |
 | GGUF | `gguf.py` | parser dei metadati (niente stime), rifiuto dei file corrotti, quantizzazione |
-| Modelli | `models_store.py`, `downloader.py`, `catalog/models.json` | catalogo curato, download con ripresa, `sha256`, import, sidecar, modello `demo-simulato` dichiarato |
+| Modelli | `models_store.py`, `downloader.py`, `catalog/models.json` | catalogo curato, download con ripresa, `sha256`, import, sidecar, pulizia dei record fittizi (`builtin:simulated`) delle versioni precedenti, rilettura dei metadati GGUF all'avvio |
 | Planner | `planner.py` | single + PP (max 4 stage), split per velocità stimata, KV con GQA/MQA, motivi per nodo, `speed_source` |
 | Job | `jobs.py` | `JobManager`: creazione, prepare, avvio, stop, degrado dichiarato, riconciliazione, report |
 | Misure | `metrics.py` | raccolta con `source`, aggregati, baseline, speedup solo con baseline misurata |
@@ -76,7 +86,7 @@ questa documentazione.
 | Release e aggiornamenti | `updates.py` | archivio release in LAN con sha256, annuncio agli hub (beacon) e ai nodi (heartbeat), download/verifica/staging automatico, apply wheel, unpublish |
 | Avvio e icona | `platform/shortcuts.py` | icona `.ico` generata, scorciatoia desktop `.lnk`/`.desktop`/`.command`, fallback Startup, `meshai install/uninstall` |
 | Logging | `logging_setup.py` | JSON lines con redazione di token/segreti |
-| Motori | `engine/base.py`, `llamacpp.py`, `rpc.py`, `packs.py`, `mock.py` | interfaccia `EngineBackend`/`EngineSession`, launcher llama.cpp, supervisore `rpc-server`, engine pack, **motore `mock` simulato** dichiarato |
+| Motori | `engine/base.py`, `llamacpp.py`, `rpc.py`, `packs.py` | interfaccia `EngineBackend`/`EngineSession`, launcher llama.cpp, supervisore `rpc-server`, engine pack: **unico backend `llamacpp`** da pack verificato; senza pack `available=false` e `source="missing-pack"` |
 | Installazione del motore | `engine/installer.py`, `engine/engine-packs.json` | al primo avvio scarica il pack pinnato per OS/arch con ripresa, verifica **sha256 dell'archivio e dei binari**, estrae in `<data>/engine/<build_id>/`, attiva con staging + sostituzione; controllo aggiornamenti a ogni avvio (manifest + build notturna upstream) |
 | Repository GGUF | `repocatalog.py`, `catalog/repos.json` | sei sorgenti pubbliche (bartowski, unsloth, lmstudio-community, ggml-org, MaziyarPanahi, Qwen), estrazione dall'API Hugging Face a ogni avvio e su richiesta, cache SQLite, esclusione di file non-modello (mmproj, imatrix, MTP, teste speculative, LoRA, shard) |
 | Categorie di piattaforma | `platform_profile.py` | sette categorie di harness (solo CPU, iGPU, GPU base/media/alta, Apple Silicon, box ARM), banda/VRAM/RAM dichiarate, **stima tok/s bandwidth-bound** con assunzioni esposte e ordinamento dei suggerimenti |
@@ -85,9 +95,9 @@ questa documentazione.
 | API client | `api/app.py`, `openai.py`, `internal.py`, `engine.py` | `/v1` (models, chat/completions SSE, completions, embeddings, health), `/api` (status, pairing e auto-pair, nodi, scansione rete, disponibilità, release, modelli, piano, job, bench, metrics, diag, events, reports, settings, logs, system) più `/api/engine`, `/api/setup`, `/api/setup/storage`, `/api/platform`, `/api/platform/recommend`, `/api/models/repos`, `/api/models/repos/refresh`, `/api/models/remote`, `/api/models/remote/import`, `/api/agent/tools`, `/api/agent/chat` |
 | CLI | `cli/main.py` | `version`, `start`, `node` (auto-auth all'avvio), `pair` (automatico in locale, `--code` per il remoto), `status`, `models`, `plan`, `chat`, `jobs`, `bench`, `diag`, `scan`, `release`, `update`, `install`, `uninstall`, `service` |
 | GUI | `meshai/ui/` | **11 pagine** (Home, Nodi, Rete, Modelli, Chat, **Agente**, Job, Misure, Impostazioni, Diagnosi, Federazione), i18n it/en, tema chiaro/scuro, nessuna risorsa esterna; Home con primo avvio, stato del motore, aggiornamenti, piattaforma e repository |
-| Test | `tests/` | **290 test**: 191 unit, 66 integrazione, 21 sicurezza, 4 e2e, 8 failover |
-| Script | `scripts/` | `smoke_local.py` (E2E reale), `soak.py`, `release_check.py`, `build_all.ps1`, `build_all.sh` |
-| Packaging | `packaging/` | spec PyInstaller hub/node, Inno Setup, portable, Linux desktop/systemd/AppImage/deb, macOS plist/dmg |
+| Test | `tests/` | **293 test**: 194 unit, 66 integrazione, 21 sicurezza, 4 e2e, 8 failover |
+| Script | `scripts/` | `smoke_local.py` (E2E reale: default senza motore, `--live` con engine pack e GGUF reali), `soak.py`, `release_check.py`, `build_all.ps1`, `build_all.sh` |
+| Packaging | `packaging/` | spec PyInstaller hub/node + **portable.spec** (eseguibile unico per l'installazione manuale), Inno Setup, portable, Linux desktop/systemd/AppImage/deb, macOS plist/dmg |
 | CI | `.github/workflows/` | `ci.yml`, `e2e.yml`, `release.yml` |
 | Evidenze UI | `docs/evidence/` | screenshot delle 11 pagine, `cdp_*.png` dalla verifica CDP, log pytest/smoke e transcript `cdp_ui_check_2026-12-05.txt` |
 
@@ -95,9 +105,9 @@ questa documentazione.
 
 | Componente | Stato | Note |
 |---|---|---|
-| Verifica su hardware reale (spike M2) | **assente** | il backend `llamacpp` è implementato ma mai eseguito con binari/pesi reali |
-| Matrice T1–T6 su due macchine | **non eseguita** | solo T7 loopback via smoke, con motore mock |
-| Build PyInstaller e installer | **non eseguita** | spec e script ci sono; nessun artefatto prodotto in questo ambiente |
+| Verifica su hardware reale (spike M2) | **parziale** | inferenza reale verificata **single-node** su questa macchina (Windows, GTX 1060 6 GB, pack Vulkan `b12977`: 48 tok/s misurati con Qwen2.5-3B-Instruct Q4_K_M); **cross-OS e distribuito non eseguiti** |
+| Matrice T1–T6 su due macchine | **non eseguita** | solo T7 loopback: smoke senza motore (nessuna risposta simulata) e inferenza reale in single-node |
+| Build one-folder, installer e pacchetti | **parziale** | **eseguibile unico** (`portable.spec`) costruito e verificato qui (avvio, GUI, API, motore); bundle one-folder hub/nodo, installer Inno Setup, `.deb`/`.dmg`/AppImage non prodotti |
 | CI su runner (3 OS) | **non eseguita** | `.github/workflows/{ci,e2e,release}.yml` definiti, mai lanciati qui |
 | Soak test 1 h | **non eseguito** | `scripts/soak.py` presente, non lanciato |
 | Quote/priorità scheduler | **non implementate** | `[sharing]` in config esiste ma non è applicata; nessun `scheduler.py` |
@@ -112,11 +122,11 @@ questa documentazione.
 |---|---|
 | **M0** — Scheletro, config, DB, CLI, GUI minima | **completata lato codice e test**; build smoke **non eseguita** |
 | **M1** — Pairing, nodo, manifest, heartbeat, revoca | **completata e verificata in loopback** (smoke + test); non su due PC fisici |
-| **M2** — Spike engine cross-platform | **non eseguita (bloccante)**: backend implementato, mai provato con binari/pesi reali |
+| **M2** — Spike engine cross-platform | **parziale**: backend `llamacpp` eseguito con binari e pesi reali in **single-node** su questa macchina; matrice cross-OS e PP tra due macchine non eseguiti |
 | **M3** — Catalogo, download, import, stime, pagina Modelli | **completata lato codice e test**; download di rete reale non eseguito qui (solo l'elenco dai repository) |
-| **M4** — llama.cpp, job single + PP, chat `/v1`, monitor | **completata con motore mock e nodi finti**; engine pack installato e verificato, **inferenza con pesi reali non eseguita** |
+| **M4** — llama.cpp, job single + PP, chat `/v1`, monitor | **completata e verificata**: job e chat reali con qwen2.5-3b (48 tok/s `measured`), PP e degrado su nodi finti; **PP su due macchine non eseguito** |
 | **M5** — Watchdog, lease, degrado, riconciliazione | **completata e coperta da 8 test di resilienza**; quote/priorità assenti |
-| **M6** — Misure, bench, storico, export | **completata e testata**; valori reali assenti (mock `simulated`) |
+| **M6** — Misure, bench, storico, export | **completata e testata**; unico valore reale quello single-node (48 tok/s); nessuna misura distribuita |
 | **M7** — UI 11 pagine, i18n, accessibilità | **completata e verificata in browser headless** (11 pagine, agente incluso); tray non implementato |
 | **M8** — Servizi, packaging 3 OS, CI | **parziale**: script/spec/workflow presenti, **nessuna build prodotta** |
 | **M9** — TP/replica, quote, TLS, hardening, release | **parziale (solo documentazione)**; TP/replica/TLS/tray non implementati |
@@ -132,12 +142,20 @@ questa documentazione.
 - L'agente nodo espone `/node/*`; il pairing HTTP è collegato a `pairing.py` e
   provato end-to-end dallo smoke.
 - **La suite è eseguibile e verde**: `.venv\Scripts\python.exe -m pytest tests -q`
-  → `290 passed` (Windows, Python 3.13.2, motore mock).
+  → `293 passed` (Windows, Python 3.13.2; la suite inietta un motore di test,
+  `tests/fake_engine.py`, perché il prodotto non ha motori di riserva).
 - **Motore installato davvero**: al primo avvio l'hub ha scaricato e verificato
-  il pack `b12977-win-x64-vulkan` (38.599.391 byte, sha256 `7eb25d…`) e è
-  passato da `mock` a `llamacpp`; gli aggiornamenti sono controllati a ogni avvio.
-- **Spike M2 non eseguita**: nessuna inferenza con pesi reali, nessun tok/s o
-  TTFT misurato; le stime tok/s della GUI sono dichiarate `source="estimate"`.
+  il pack `b12977-win-x64-vulkan` (38.599.391 byte, sha256 `7eb25d…`) e lo ha
+  attivato come `llamacpp`; gli aggiornamenti sono controllati a ogni avvio.
+- **Inferenza reale verificata in single-node**: con `llama-server` del pack
+  `b12977` e Qwen2.5-3B-Instruct Q4_K_M la chat risponde in **48 tok/s misurati**
+  (`source=measured`), lo streaming SSE funziona, Stop e report sono provati e
+  non restano processi `llama-server` orfani. La matrice T1–T6 e il PP tra due
+  macchine restano **non eseguiti**; le stime tok/s della GUI sono dichiarate
+  `source="estimate"`.
+- **Nessun motore di riserva**: senza engine pack il motore è `llamacpp` con
+  `available=false` e `source="missing-pack"`, i job falliscono con
+  `E_BACKEND_UNAVAILABLE` e non esistono risposte simulate.
 - **Nessuna build prodotta**: `packaging/` è completo ma non è stato lanciato
   PyInstaller/Inno Setup/AppImage/DMG.
 
@@ -145,10 +163,10 @@ Verifiche possibili subito (nessun server, nessuna GPU):
 
 ```bash
 python -m meshai version
-# → MeshAI 0.3.0 (protocollo 1)
+# → MeshAI 0.4.0 (protocollo 1)
 
 python -c "import meshai; print(meshai.__version__, meshai.PROTOCOL_VERSION)"
-# → 0.3.0 1
+# → 0.4.0 1
 
 python -c "from meshai.errors import all_error_codes; print(len(list(all_error_codes())))"
 # → 49
@@ -159,8 +177,8 @@ python -c "from meshai.config import default_config; c=default_config(); print(c
 python -c "from meshai.paths import resolve_paths; print(resolve_paths().db_file)"
 # → percorso del DB nel tuo profilo utente
 
-python -c "from meshai.engine.mock import MockEngine; print(MockEngine().detect().build_id)"
-# → mock-0.1.0
+python -c "from meshai.config import default_config; from meshai.engine import detect_engine; i=detect_engine(default_config()); print(i.id, i.available, i.source)"
+# → llamacpp True engine-pack   (oppure llamacpp False missing-pack: nessun motore di riserva)
 
 python -c "from meshai.platform_profile import platform_classes; print(len(platform_classes()))"
 # → 7 categorie di harness
@@ -202,8 +220,10 @@ Flusso implementato (M0–M8):
 4. si sceglie un modello GGUF: il planner ne stima la memoria, propone single o
    pipeline parallel e il job parte;
 5. `llama-server` sull'hub streama i token al client via SSE mentre i nodi
-   eseguono i loro stage tramite `rpc-server` (orchestrazione pronta, mai
-   eseguita su hardware reale: in sua assenza si usa il motore `mock`);
+   eseguono i loro stage tramite `rpc-server` (orchestrazione pronta: il
+   single-node è stato eseguito con pesi reali, il PP tra due macchine **no**;
+   senza engine pack i job falliscono con `E_BACKEND_UNAVAILABLE`, non esiste un
+   motore di riserva che inventi risposte);
 6. la pagina Job mostra stage, tok/s, TTFT, VRAM per nodo; `Stop` libera VRAM,
    processi e porte su tutte le macchine.
 
@@ -214,13 +234,19 @@ Home:
 
 1. **motore** — se manca un engine pack, scarica quello pinnato per OS/arch
    (`engine/installer.py`), verifica lo sha256 dell'archivio e dei binari
-   dichiarati, estrae in `<data>/engine/<build_id>/` e passa da `mock` a
-   `llamacpp`; a ogni avvio controlla se esiste una versione più recente
+   dichiarati, estrae in `<data>/engine/<build_id>/` e lo attiva come `llamacpp`
+   (lo stato passa da `available=false`/`missing-pack` a `available=true`);
+   a ogni avvio controlla se esiste una versione più recente
    (manifest pinnato e, con `engine.channel = "upstream"`, l'ultima build
    notturna ufficiale) e la Home mostra «nuova versione disponibile» con
    `Aggiorna`/`Controlla`. Canale, variante (`auto`/`cpu`/`vulkan`/`cuda`/`metal`)
    e i due interruttori sono in Impostazioni → Motore. **Nessun binario senza
-   sha256 viene eseguito**.
+   sha256 viene eseguito**. L'avvio è esplicito nel log (`motore rilevato
+   all'avvio`, `motore llama.cpp attivo all'avvio` oppure `non disponibile
+   all'avvio`), `meshai start` stampa la riga del motore e la GUI mostra in Home
+   l'avviso verde «llama.cpp <build> attivo» e nella barra un badge
+   `LLAMA.CPP · <build>` / `LLAMA.CPP DA INSTALLARE` / `LLAMA.CPP INSTALLAZIONE
+   <n>%`.
 2. **repository GGUF** — l'elenco dei modelli compatibili viene estratto dalle sei
    sorgenti pubbliche di `catalog/repos.json` (bartowski, unsloth,
    lmstudio-community, ggml-org, MaziyarPanahi, Qwen) a ogni avvio
@@ -249,8 +275,8 @@ La pagina **Modelli** ha due schede nuove:
 La pagina **Agente** è la chat agentica stile DSH: streaming SSE con passi,
 card dei tool espandibili (stato, motore, nodi, modelli, suggerimenti, piano,
 diagnosi, ricerca nei repository), risposta finale, Stop e scelta del modello.
-I tool sono **in sola lettura**; con il motore `mock` la chat è dichiarata
-dimostrativa.
+I tool sono **in sola lettura**; senza engine pack l'agente non genera e lo
+dichiara (`E_BACKEND_UNAVAILABLE`): non esistono risposte di riempimento.
 
 ### Porte e bind (fonte unica, spec §4.1)
 
@@ -309,8 +335,19 @@ Due procedure distinte, scelte dalla **provenienza** del collegamento
 
 ## Installazione rapida
 
-Requisiti: **Python 3.11+**; nessun Node.js, nessun database server.
-Guide per sistema: [Windows](docs/INSTALL_WINDOWS.md) ·
+La release esiste in **due varianti**:
+
+| Variante | Cosa scaricare | Serve Python? | Come si installa |
+|---|---|---|---|
+| **manuale** | `MeshAI-<ver>-windows-x64-standalone.exe` (un solo file, ~23 MB) | **no** | copia e doppio clic: nessuna installazione, nessun admin |
+| **auto installante** | `meshai-<ver>-py3-none-any.whl` / `MeshAI-<ver>-setup.exe` | solo per la wheel | la wheel la pubblica l'hub e i nodi la applicano da soli; il setup è l'installer classico |
+
+L'eseguibile unico è **polimorfo**: senza argomenti avvia l'hub, con `node` avvia
+il nodo, con un sottocomando esegue la CLI. I modelli GGUF e l'engine pack restano
+fuori dal pacchetto e si scaricano al primo avvio con verifica `sha256`.
+
+Dai sorgenti (sviluppo) — requisiti: **Python 3.11+**, nessun Node.js, nessun
+database server. Guide per sistema: [Windows](docs/INSTALL_WINDOWS.md) ·
 [Linux](docs/INSTALL_LINUX.md) · [macOS](docs/INSTALL_MACOS.md).
 
 ```powershell
@@ -327,9 +364,10 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-> **Nota onesta**: l'installazione dai sorgenti è l'unica verificata in questo
-> ambiente. Gli installer per i 3 OS sono **previsti e impacchettati come
-> script**, ma nessuna build è stata prodotta o firmata.
+> **Nota onesta**: l'eseguibile unico (variante manuale) è **costruito e
+> verificato** in questo ambiente (Windows 10: avvio, GUI, `/api/status`,
+> motore attivo). L'installer Inno Setup e i pacchetti `.deb`/`.dmg`/AppImage
+> restano script di build, senza artefatto prodotto né firma.
 
 ## Avvio (comandi disponibili)
 
@@ -348,7 +386,7 @@ meshai jobs list|status <id>|stop <id>|kill <id>
 meshai bench --model <id> [--repeat 3]
 meshai diag [--json]                           # diagnosi (richiede l'hub attivo)
 meshai scan [--cidr 192.168.1.0/24] [--all]    # scansione LAN: host, MeshAI, latenza
-meshai release publish 0.3.0 --artifact <file> # release in LAN + annuncio a tutti gli hub
+meshai release publish 0.4.0 --artifact <wheel> [--manual <exe>]  # release in LAN: auto + manuale
 meshai release list|unpublish <versione>       # stato o ritiro di una release
 meshai update status|apply                     # aggiornamento del nodo (staging/wheel)
 meshai install|uninstall                       # avvio automatico + icona desktop
@@ -419,14 +457,17 @@ dei peer ha un TTL (20 s): chi smette di annunciare sparisce da solo.
 
 Non c'è un server centrale: le release viaggiano sulla **rete locale**.
 
-1. L'hub pubblica una release: `meshai release publish 0.3.0 --artifact
-   dist\meshai-0.3.0-py3-none-any.whl --channel patch --notes "…"`.
-   L'artefatto (wheel/pacchetto) viene copiato in `<data>/releases`, con
-   **sha256** e dimensione nel manifest. Una **copia resta sempre anche sul PC**
-   in `<data>/release-copies/<versione>/` (artefatto + `release.json` +
-   `SHA256SUMS.txt`) e in `release-copies/latest/`, sempre allineata all'ultima
-   release: il pacchetto è disponibile per reinstallazioni e distribuzione anche
-   senza rete.
+1. L'hub pubblica una release: `meshai release publish 0.4.0 --artifact
+   dist\meshai-0.4.0-py3-none-any.whl --manual
+   dist\MeshAI-0.4.0-windows-x64-standalone.exe --channel patch --notes "…"`.
+   `--artifact` è la variante **auto installante** (la wheel che i nodi
+   applicano da soli); `--manual` è la variante **da installare a mano**
+   (eseguibile unico), facoltativa. Entrambi gli artefatti vengono copiati in
+   `<data>/releases`, con **sha256** e dimensione nel manifest. Una **copia resta
+   sempre anche sul PC** in `<data>/release-copies/<versione>/` (wheel +
+   eseguibile unico + `release.json` + `SHA256SUMS.txt`) e in
+   `release-copies/latest/`, sempre allineata all'ultima release: i pacchetti
+   sono disponibili per reinstallazioni e distribuzione anche senza rete.
 2. La release viene **annunciata a tutti gli hub collegati in rete locale** nel
    beacon di disponibilità (campo `release`) e servita in LAN dal control plane
    (`/cp/releases`, `/cp/releases/artifact/<nome>`).
@@ -462,22 +503,33 @@ meshai uninstall                # rimuove avvio automatico e icona (dati intatti
 
 ## Demo e verifica
 
-### Demo eseguibile oggi (loopback, motore simulato)
+### Demo eseguibile oggi (loopback, due modalità)
 
 ```powershell
-# 1) suite completa (290 test, di cui lo smoke E2E reale)
+# 1) suite completa (293 test, di cui lo smoke E2E reale)
 .venv\Scripts\python.exe -m pytest tests -q
 
-# 2) solo lo smoke E2E: due processi reali, porte 18788/18789/18790
+# 2) smoke E2E di default: due processi reali, porte 18788/18789/18790,
+#    nessun engine pack — verifica che non ci siano modelli o risposte implicite
 .venv\Scripts\python.exe scripts\smoke_local.py
-# → SMOKE OK: pairing -> job -> chat -> stop, nessun orfano; misure source=simulated.
+# → SMOKE OK: auto-auth locale (senza codice) -> nodo online -> senza motore (nessuna risposta simulata).
+
+# 3) smoke E2E con inferenza reale: engine pack + GGUF reali (--engine-dir/--model automatici)
+.venv\Scripts\python.exe scripts\smoke_local.py --live
+# → misure source=measured, SSE, stop, report, nessun processo llama-server orfano
 ```
 
-Lo smoke avvia hub e nodo veri, esegue l'**autenticazione automatica locale
-senza codice** (con SAS mostrata e nodo già approvato), l'heartbeat, un job con il
-modello `demo-simulato`, chat non-stream e SSE, stop, report, diagnosi e controllo
-dei processi orfani; copre anche la procedura remota con codice e approvazione.
-Dimostra il **flusso**, non le prestazioni.
+Nella modalità **default** lo smoke avvia hub e nodo veri, esegue
+l'**autenticazione automatica locale senza codice** (con SAS mostrata e nodo già
+approvato), l'heartbeat, e verifica lo stato onesto del prodotto: nessun modello
+installato, **nessun modello implicito** (`E_MODEL_NOT_FOUND` sulle richieste
+senza modello), motore `llamacpp` **non disponibile** (`source="missing-pack"`) e
+diagnosi che chiede l'installazione del pack; controlla anche che non restino
+processi orfani. Con `--live` importa un GGUF reale, crea il job, prova chat
+non-stream e SSE, controlla `source=measured`, ferma il job, verifica report ed
+eventi e l'assenza di `llama-server` orfani. Il test pytest esegue la modalità
+default; la modalità `--live` è una verifica manuale, eseguita su questa macchina
+(Qwen2.5-3B-Instruct Q4_K_M: **48 tok/s misurati**).
 
 ### Demo su due PC (obiettivo di accettazione, spec §0.1)
 
@@ -502,9 +554,10 @@ Su due computer della stessa rete, senza server, DNS o account:
    limiti della matrice §14 e solo per le celle confermate dalla spike M2**.
 
 > **Questa demo a due PC non è stata eseguita in questo ambiente.** In loopback
-> il flusso è stato verificato dallo smoke con motore `mock`; la matrice T1–T6
-> resta «non eseguita» e il motore `llamacpp` non è mai stato eseguito con pesi
-> reali.
+> il flusso è stato verificato dallo smoke (senza motore, nessuna risposta
+> simulata) e l'inferenza reale è stata eseguita **in single-node** con
+> `llama.cpp` e un GGUF vero; la matrice T1–T6 resta «non eseguita» e il PP tra
+> due macchine non è mai stato eseguito con pesi reali.
 
 ## Struttura del repository
 
@@ -515,7 +568,7 @@ MeshAI/
 ├── README.md · LICENSE · CHANGELOG.md · SECURITY.md · CONTRIBUTING.md
 ├── pyproject.toml              package, entry point, pytest config
 ├── meshai/
-│   ├── __init__.py             versione 0.3.0, PROTOCOL_VERSION 1
+│   ├── __init__.py             versione 0.4.0, PROTOCOL_VERSION 1
 │   ├── __main__.py             `python -m meshai`
 │   ├── errors.py               49 codici E_*, it/en, rimedi
 │   ├── paths.py                percorsi OS, override env, scritture atomiche
@@ -552,7 +605,7 @@ MeshAI/
 │   ├── node_main.py            entry point del bundle nodo
 │   ├── api/                    app, openai (/v1), internal (/api), engine, control (/cp)
 │   ├── cli/main.py             CLI completa
-│   ├── engine/                 base, llamacpp, rpc, packs, installer, mock
+│   ├── engine/                 base, llamacpp, rpc, packs, installer (nessun motore di riserva)
 │   ├── platform/               processi, bind, browser, servizi di sistema
 │   └── ui/                     index.html, app.css, app.js, core.js, views.js, agent.js, i18n/
 ├── tests/
@@ -582,7 +635,7 @@ La federazione (`meshai/federation/`) appartiene alla Parte II e non esiste.
 | `cryptography` | `Fernet` per le PSK a riposo, HMAC/SAS, Ed25519 (Parte II) | `hashlib` da solo (non basta) |
 | `qrcode` | QR del pairing in SVG, senza servizi esterni | PNG generato a mano |
 | `zeroconf` *(extra `discovery`)* | scoperta mDNS **opzionale**, spenta di default | broadcast UDP (invasivo, escluso) |
-| `pytest`, `pytest-asyncio` *(extra `dev`)* | suite di test (290 test verdi) | `unittest` (meno ergonomico) |
+| `pytest`, `pytest-asyncio` *(extra `dev`)* | suite di test (293 test verdi) | `unittest` (meno ergonomico) |
 | `build`, `pyinstaller` *(extra `dev`)* | pacchetti per Windows/Linux/macOS | cx_Freeze, Briefcase |
 | `playwright` *(extra `dev`)* | verifica UI headless della 0.3.0 (screenshot di Home, Modelli, Agente, Impostazioni) | verifica manuale con DevTools; nessun test Playwright nella suite |
 
@@ -638,21 +691,27 @@ Sezioni nuove della 0.3.0:
 
 ## Limitazioni dichiarate
 
-- **Nessuna misura su hardware reale**: la spike M2 è bloccante e non è stata
-  eseguita; nessun valore di tok/s, TTFT o speedup è dichiarato. Le stime tok/s
-  della pagina Modelli e dei suggerimenti sono **calcoli dichiarati**
-  (`source="estimate"`, banda di memoria × efficienza), non misure.
-- **Motore simulato come fallback**: senza engine pack quello attivo è `mock`,
-  **simulato**. Produce risposte deterministiche con misure
-  `source="simulated"`; serve a testare orchestrazione, streaming e stop, **non**
-  a misurare prestazioni.
-- **Inferenza con pesi reali non eseguita**: l'engine pack `b12977` è stato
-  scaricato, verificato (sha256) e attivato, ma `llama-server` non è mai stato
-  avviato con un modello GGUF su questa macchina; costruzione comandi
-  (`llama-server --rpc`, `rpc-server`), health, streaming e stop restano coperti
-  da unit test.
-- **T1–T6 non eseguite**: solo T7 loopback via smoke, con motore mock. Nessun PP
-  cross-OS, Metal o CUDA verificato.
+- **Misure reali solo in single-node**: la spike M2 come definita (matrice
+  cross-OS) non è stata eseguita. L'unico dato misurato è l'inferenza single-node
+  su questa macchina — Qwen2.5-3B-Instruct Q4_K_M, pack Vulkan `b12977`,
+  **48 tok/s** (`source=measured`); nessun valore distribuito, di TTFT o di
+  speedup è dichiarato. Le stime tok/s della pagina Modelli e dei suggerimenti
+  sono **calcoli dichiarati** (`source="estimate"`, banda di memoria ×
+  efficienza), non misure.
+- **Nessun motore di riserva**: l'unico backend è `llamacpp` da un engine pack
+  verificato, che l'hub scarica, verifica (sha256) e attiva all'avvio. Se il pack
+  manca il motore è `llamacpp` con `available=false` e `source="missing-pack"`,
+  i job falliscono con `E_BACKEND_UNAVAILABLE` e la Home/Diagnosi spiegano il
+  rimedio: **non esistono risposte simulate** e non c'è un modello demo. Il
+  vecchio `engine.backend = "mock"` viene migrato a `"auto"`; i valori ammessi
+  sono solo `auto` e `llamacpp`.
+- **PP distribuito mai eseguito con pesi reali**: `llama-server` con un GGUF è
+  stato avviato e usato in single-node, ma la catena `llama-server --rpc` +
+  `rpc-server` tra due macchine no; per quella restano coperti da unit e
+  integrazione la costruzione dei comandi, l'health, lo streaming e lo stop.
+- **T1–T6 non eseguite**: solo T7 loopback (smoke senza motore, che verifica
+  l'assenza di modelli impliciti e di risposte simulate, più l'inferenza reale in
+  single-node). Nessun PP cross-OS, Metal o CUDA verificato.
 - **Parte II (federazione) non implementata**, spenta di default
   (`federation.enabled = false`), nessuna esposizione a Internet:
   [`docs/PART_II_FEDERATION.md`](docs/PART_II_FEDERATION.md).
@@ -681,7 +740,7 @@ Sezioni nuove della 0.3.0:
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | componenti, porte, flussi, DB, macchina a stati job, planner |
 | [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | endpoint reali del control plane, PSK/Bearer, pairing, data plane, errori, API |
 | [`SECURITY.md`](SECURITY.md) · [`docs/SECURITY.md`](docs/SECURITY.md) | modello di fiducia, minacce/mitigazioni, rischio residuo |
-| [`docs/TESTING.md`](docs/TESTING.md) | 290 test, verifica UI via Playwright/CDP, matrice T1–T7 con esiti reali, limiti |
+| [`docs/TESTING.md`](docs/TESTING.md) | 293 test, verifica UI via Playwright/CDP, matrice T1–T7 con esiti reali, limiti |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | milestone M0–M9, F0–F6, criteri §28 |
 | [`docs/USER_GUIDE_it.md`](docs/USER_GUIDE_it.md) · [`docs/USER_GUIDE_en.md`](docs/USER_GUIDE_en.md) | guida utente passo-passo |
 | [`docs/INSTALL_WINDOWS.md`](docs/INSTALL_WINDOWS.md) · [Linux](docs/INSTALL_LINUX.md) · [macOS](docs/INSTALL_MACOS.md) | installazione per sistema |

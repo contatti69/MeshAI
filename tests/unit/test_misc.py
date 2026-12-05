@@ -219,7 +219,7 @@ def test_build_manifest(paths, config):
     assert manifest.node_id == "local-hub"
     assert manifest.protocol == 1
     assert manifest.os in {"windows", "linux", "macos"}
-    assert manifest.engine.id in {"mock", "llamacpp"}
+    assert manifest.engine.id == "llamacpp"
     assert manifest.http_port is None
     assert manifest.score_hint and manifest.score_hint > 0
 
@@ -228,7 +228,7 @@ def test_build_manifest(paths, config):
 def test_report_json_md_csv(db, paths):
     from meshai.models import JobView
 
-    job = JobView(id="job-r1", model_id="demo-simulato", strategy="single", status="stopped", ctx=2048)
+    job = JobView(id="job-r1", model_id="modello-test", strategy="single", status="stopped", ctx=2048)
     report = build_report(db, job, metrics_summary={"tok_s": 12.0, "sources": {"tok_s": "measured"}})
     markdown = report_markdown(report)
     assert "job-r1" in markdown and "Misure" in markdown

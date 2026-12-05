@@ -1,9 +1,12 @@
-"""Motori disponibili: selezione e costruzione (cap. 9).
+"""Motore disponibile: llama.cpp (engine pack verificato), selezione (cap. 9).
 
-`backend = "auto"` usa il primo engine pack verificato installato; se non ce n'e'
-uno usa il motore **simulato** dichiarato. `backend = "llamacpp"` richiesto
-esplicitamente non ripiega in silenzio: i job falliscono con
-`E_BACKEND_UNAVAILABLE` e la Diagnosi spiega il rimedio.
+L'unico backend di inferenza e' `llamacpp`. Senza engine pack verificato il
+motore risulta **non disponibile** (`source="missing-pack"`): i job falliscono
+con `E_BACKEND_UNAVAILABLE` e la Home/Diagnosi mostrano il rimedio. All'avvio
+l'hub installa da solo il pack pinnato per la piattaforma (`engine/installer.py`).
+
+Non esiste il motore simulato: le risposte che l'utente legge sono sempre
+generate da un modello GGUF reale caricato da `llama-server`.
 """
 
 from __future__ import annotations
@@ -13,7 +16,6 @@ from ..models import EngineInfo
 from ..paths import Paths
 from .base import Chunk, EngineBackend, EngineJobContext, EngineSession
 from .llamacpp import LlamaCppEngine
-from .mock import MockEngine
 from .packs import detect_engine
 
 __all__ = [
@@ -22,7 +24,6 @@ __all__ = [
     "EngineJobContext",
     "EngineSession",
     "LlamaCppEngine",
-    "MockEngine",
     "detect_engine",
     "get_engine",
 ]
@@ -33,11 +34,11 @@ def get_engine(
     paths: Paths,
     engine_info: EngineInfo | None = None,
 ) -> EngineBackend:
-    """Restituisce il backend da usare per i job."""
+    """Restituisce il backend da usare per i job (sempre llama.cpp).
+
+    Se il pack non e' installato il backend e' comunque `LlamaCppEngine` ma
+    `detect()`/`start()` falliscono con `E_BACKEND_UNAVAILABLE`: nessun
+    ripiego silenzioso su risposte simulate.
+    """
     info = engine_info or detect_engine(config)
-    if info.id == "llamacpp" and info.available:
-        return LlamaCppEngine(config, paths, info)
-    if config.engine.backend == "llamacpp":
-        # niente fallback muto: si restituisce il backend reale che fallira' con motivo
-        return LlamaCppEngine(config, paths, info)
-    return MockEngine()
+    return LlamaCppEngine(config, paths, info)

@@ -88,6 +88,8 @@ class ReleasePublishRequest(BaseModel):
     artifact_path: str
     channel: Literal["stable", "patch"] = "stable"
     notes: str = ""
+    #: variante manuale della release (eseguibile unico): opzionale
+    manual_path: str | None = None
 
 
 class AutoPairRequest(BaseModel):
@@ -327,12 +329,15 @@ async def releases_publish(
         payload.artifact_path,
         channel=payload.channel,
         notes=payload.notes,
+        manual_path=payload.manual_path,
     )
     announced = await services.broadcast_release()
     message = (
         f"Nuova release {manifest.get('version')} disponibile per tutti gli hub "
         "collegati in rete locale"
     )
+    if manifest.get("manual_name"):
+        message += f" · variante manuale: {manifest.get('manual_name')}"
     return {
         "ok": True,
         "release": manifest,

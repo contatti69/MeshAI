@@ -213,14 +213,14 @@ def _iface_for_ip(ip: str) -> str | None:
     return None
 
 
-def detect_engine(config: Config, backend_id: str) -> EngineInfo:
+def detect_engine(config: Config) -> EngineInfo:
     """Descrive il motore disponibile (delegato a engine.packs, import locale)."""
     from .engine.packs import detect_engine as _detect
 
     try:
-        return _detect(config, backend_id)
+        return _detect(config)
     except Exception:  # pragma: no cover - difensivo: nessun motore
-        return EngineInfo(id=backend_id, available=False, source="error")
+        return EngineInfo(id="llamacpp", available=False, source="error")
 
 
 def hardware_score(manifest: NodeManifest) -> float:
@@ -266,7 +266,7 @@ def build_manifest(
 ) -> NodeManifest:
     """Costruisce il manifest completo del nodo locale."""
     if engine is None:
-        engine = detect_engine(config, config.engine.backend)
+        engine = detect_engine(config)
     backend_id = engine.id
     cpu = detect_cpu()
     manifest = NodeManifest(

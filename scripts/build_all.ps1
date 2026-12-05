@@ -5,15 +5,18 @@
 .DESCRIPTION
     Esegue in ordine:
       1. scripts\release_check.py (se non si passa -SkipCheck);
-      2. PyInstaller one-folder per hub e nodo (packaging\pyinstaller\*.spec);
-      3. archivio zip dei bundle in dist\ (se non si passa -NoArchive);
-      4. dist\SHA256SUMS con l'hash di ogni artefatto.
+      2. PyInstaller one-folder per hub e nodo (hub.spec, node.spec);
+      3. PyInstaller one-file per l'eseguibile unico (portable.spec): è la
+         variante manuale della release, un solo .exe senza Python né cartelle;
+      4. archivio zip dei bundle in dist\ (se non si passa -NoArchive);
+      5. dist\SHA256SUMS con l'hash di ogni artefatto.
 
     Output tipico:
-      dist\MeshAI-Hub\                       bundle hub
-      dist\MeshAI-Node\                      bundle nodo
-      dist\MeshAI-Hub-<ver>-windows-x64.zip  archivio del bundle
+      dist\MeshAI-Hub\                             bundle hub
+      dist\MeshAI-Node\                            bundle nodo
+      dist\MeshAI-Hub-<ver>-windows-x64.zip        archivio del bundle
       dist\MeshAI-Node-<ver>-windows-x64.zip
+      dist\MeshAI-<ver>-windows-x64-standalone.exe eseguibile unico (manuale)
       dist\SHA256SUMS
 
     L'installer (packaging\windows\installer.iss) e lo zip portable
@@ -36,6 +39,7 @@ param(
     [switch]$Clean,
     [switch]$SkipHub,
     [switch]$SkipNode,
+    [switch]$SkipStandalone,
     [switch]$SkipCheck,
     [switch]$NoArchive
 )
@@ -130,6 +134,30 @@ if (-not $SkipNode) { Invoke-Spec -Spec (Join-Path $specDir 'node.spec') -Label 
 $dist = Join-Path $RepoRoot 'dist'
 if (-not (Test-Path -LiteralPath $dist)) { New-Item -ItemType Directory -Path $dist -Force | Out-Null }
 
+# --- eseguibile unico (variante manuale della release) ----------------------
+# portable.spec produce dist\MeshAI.exe (o dist\MeshAI su POSIX): un solo file
+# con interprete, dipendenze e GUI, senza installazione. Qui lo rinomina con la
+# versione e la piattaforma, così l'artefatto è pronto per la release.
+if (-not $SkipStandalone) {
+    Invoke-Spec -Spec (Join-Path $specDir 'portable.spec') -Label 'MeshAI (eseguibile unico)'
+    $built = Join-Path $dist 'MeshAI.exe'
+    $extension = '.exe'
+    if (-not (Test-Path -LiteralPath $built)) {
+        $built = Join-Path $dist 'MeshAI'
+        $extension = ''
+    }
+    if (Test-Path -LiteralPath $built) {
+        $standalone = Join-Path $dist ("MeshAI-{0}-{1}-standalone{2}" -f $Version, $PlatformTag, $extension)
+        if (Test-Path -LiteralPath $standalone) { Remove-Item -LiteralPath $standalone -Force }
+        Move-Item -LiteralPath $built -Destination $standalone
+        $sizeMb = [math]::Round((Get-Item -LiteralPath $standalone).Length / 1MB, 1)
+        Write-Host "==> eseguibile unico: $standalone ($sizeMb MB)"
+    }
+    else {
+        Write-Host '!! eseguibile unico non trovato: build PyInstaller incompleta'
+    }
+}
+
 if (-not $NoArchive) {
     foreach ($bundle in @('MeshAI-Hub', 'MeshAI-Node')) {
         $source = Join-Path $dist $bundle
@@ -148,7 +176,8 @@ Write-Checksums -DistDir $dist
 
 Write-Host ''
 Write-Host "Build completata: MeshAI $Version ($PlatformTag)"
-Write-Host "  bundle   : dist\MeshAI-Hub, dist\MeshAI-Node"
-Write-Host "  checksum : dist\SHA256SUMS"
-Write-Host '  installer: packaging\windows\installer.iss (ISCC)'
-Write-Host '  portable : packaging\windows\portable.ps1'
+Write-Host "  bundle    : dist\MeshAI-Hub, dist\MeshAI-Node"
+Write-Host "  standalone: dist\MeshAI-$Version-$PlatformTag-standalone.exe (eseguibile unico)"
+Write-Host "  checksum  : dist\SHA256SUMS"
+Write-Host '  installer : packaging\windows\installer.iss (ISCC)'
+Write-Host '  portable  : packaging\windows\portable.ps1'

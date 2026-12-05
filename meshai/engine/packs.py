@@ -150,12 +150,16 @@ def binary_sha256(path: Path, *, prefix: int = 16) -> str:
     return hasher.hexdigest()[:prefix]
 
 
-def detect_engine(config: Config, backend_id: str | None = None) -> EngineInfo:
-    """Rileva il motore preferito: pack installato, altrimenti motore simulato."""
-    requested = backend_id or config.engine.backend
+def detect_engine(config: Config) -> EngineInfo:
+    """Rileva il motore: engine pack llama.cpp installato, altrimenti "mancante".
+
+    Non esiste piu' un motore simulato: senza pack il motore e' `llamacpp`
+    dichiarato **non disponibile** (`source="missing-pack"`) e i job falliscono
+    con `E_BACKEND_UNAVAILABLE` finche' l'installazione non e' completata.
+    """
     engine_dir = _engine_dir(config)
     packs = installed_packs(engine_dir)
-    if requested in ("auto", "llamacpp") and packs:
+    if packs:
         pack = packs[0]
         server = Path(pack["llama_server"])
         return EngineInfo(
@@ -167,23 +171,14 @@ def detect_engine(config: Config, backend_id: str | None = None) -> EngineInfo:
             available=True,
             source="engine-pack",
         )
-    if requested == "llamacpp":
-        return EngineInfo(
-            id="llamacpp",
-            version=None,
-            build_id=None,
-            devices=[],
-            rpc_base_port=config.network.rpc_base_port,
-            available=False,
-            source="missing-pack",
-        )
     return EngineInfo(
-        id="mock",
-        version="0.1.0",
-        build_id="mock-0.1.0",
-        devices=["cpu"],
-        available=True,
-        source="builtin:simulated",
+        id="llamacpp",
+        version=None,
+        build_id=None,
+        devices=[],
+        rpc_base_port=config.network.rpc_base_port,
+        available=False,
+        source="missing-pack",
     )
 
 

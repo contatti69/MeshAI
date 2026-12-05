@@ -97,10 +97,18 @@ def registry(db, pairing):
 
 @pytest.fixture()
 def hub(paths, config):
-    """Servizi hub completi, motore simulato, senza server HTTP."""
-    from meshai.hub import build_hub
+    """Servizi hub completi con il motore di test e un modello GGUF fittizio.
 
-    services = build_hub(config, paths)
+    Il prodotto non ha piu' un motore simulato: la suite inietta `FakeEngine`
+    (stessa interfaccia di llama.cpp) e un modello con file GGUF reale ma vuoto,
+    cosi' orchestrazione, streaming e misure restano verificabili senza pesi.
+    """
+    from meshai.hub import build_hub
+    from tests.fake_engine import FakeEngine
+    from tests.support import install_fake_model
+
+    services = build_hub(config, paths, engine=FakeEngine())
+    install_fake_model(services)
     yield services
     try:
         services.db.close()

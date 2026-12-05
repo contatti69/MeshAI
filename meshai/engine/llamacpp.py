@@ -104,7 +104,7 @@ class LlamaCppEngine:
         if engine_info is None:
             from .packs import detect_engine
 
-            engine_info = detect_engine(config, "llamacpp")
+            engine_info = detect_engine(config)
         self.engine_info = engine_info
 
     # -- rilevamento ---------------------------------------------------------

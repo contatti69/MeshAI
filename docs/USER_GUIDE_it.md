@@ -7,11 +7,14 @@
 > verdi**. Puoi avviare MeshAI dai sorgenti, accoppiare un secondo PC, creare un
 > job e usare la chat.
 >
-> ⚠️ **Cosa non è ancora verificato.** La spike M2 su hardware reale non è stata
-> eseguita: senza un **engine pack** installato il motore usato è `mock`
-> (simulato, `source=simulated`) e la chat risponde con il modello
-> `demo-simulato`. Nessun tok/s reale è promesso. La federazione (Parte II) non è
-> implementata e la matrice T1–T6 su due macchine non è stata eseguita.
+> ⚠️ **Cosa non è ancora verificato.** La **matrice T1–T6 su due macchine** non è
+> stata eseguita: l'inferenza reale è stata verificata **in single-node** su questa
+> macchina (llama.cpp con engine pack verificato e un GGUF vero: 48 tok/s
+> misurati), il pipeline parallel tra due PC no. Il motore è **solo llama.cpp**:
+> senza un **engine pack** installato il motore risulta **non disponibile**
+> (`source="missing-pack"`), i job falliscono con `E_BACKEND_UNAVAILABLE` e la
+> Home/Diagnosi spiegano il rimedio — **non esistono risposte simulate né un
+> modello demo**. La federazione (Parte II) non è implementata.
 > Stato aggiornato: [`../README.md`](../README.md) → «Stato reale del progetto».
 
 ---
@@ -81,22 +84,30 @@ ambiente.
    ```
 
 2. si apre il browser su `http://127.0.0.1:8788/`;
-3. la Home mostra: stato dell'hub, eventuale avviso «motore simulato attivo»,
-   **«Autenticazione automatica attiva»** (i nodi dello stesso PC o della LAN si
-   collegano da soli, senza codice), l'eventuale **codice di accoppiamento di 8
-   cifre** con QR **solo per i collegamenti remoti**, e i 4 passi del flusso
-   guidato: *Collega i tuoi computer → Scegli un modello → Chatta → Diagnosi*.
+3. la Home mostra: stato dell'hub, **stato del motore** (riquadro verde
+   «llama.cpp <build> attivo», oppure «Motore llama.cpp non installato» con il
+   pulsante *Installa motore*), **«Autenticazione automatica attiva»** (i nodi
+   dello stesso PC o della LAN si collegano da soli, senza codice), l'eventuale
+   **codice di accoppiamento di 8 cifre** con QR **solo per i collegamenti
+   remoti**, e i 4 passi del flusso guidato: *Collega i tuoi computer → Scegli un
+   modello → Chatta → Diagnosi*.
+
+In alto, su ogni pagina, il badge del motore dice a colpo d'occhio lo stato:
+`LLAMA.CPP · <build>` (attivo), `LLAMA.CPP DA INSTALLARE` (pack assente) o
+`LLAMA.CPP INSTALLAZIONE <n>%` (download in corso). Anche `meshai start` stampa
+la riga del motore all'avvio, e l'hub la scrive nel log.
 
 Opzioni utili: `--port 8788`, `--no-browser`, `--home <cartella>`.
 La GUI ascolta **solo** su `127.0.0.1`: non è raggiungibile dagli altri PC e non
 va esposta in LAN. Per usarla da un altro dispositivo serve una tua VPN o un tuo
 reverse proxy.
 
-Esempio di Home verificata (screenshot in [`evidence/home.png`](evidence/home.png)):
+Esempio di Home con il motore attivo (screenshot in
+[`evidence/home_engine_active_2026-12-05.png`](evidence/home_engine_active_2026-12-05.png)):
 
 ```text
-MeshAI 0.2.5 · hub attivo
-Avviso: motore simulato attivo (nessun modello reale)
+MeshAI · hub attivo
+motore: llama.cpp b12977 attivo
 1. Collega i tuoi computer → in locale: autenticazione automatica
                             (codice solo per il remoto)
 2. Scegli un modello    → Modelli installati: 1
@@ -176,10 +187,15 @@ che «non entra» è il caso in cui MeshAI serve davvero: il planner proporrà u
 topologia distribuita.
 
 **Attenzione onesta**: senza un **engine pack** verificato (binari
-`llama-server`/`rpc-server`) nella cartella `engine/`, MeshAI usa il motore
-`mock` e il modello `demo-simulato`. Puoi scaricare e importare GGUF, ma
-l'inferenza reale richiede l'engine pack; fino ad allora le misure sono
-simulate.
+`llama-server`/`rpc-server`) il motore **non è disponibile** (`source="missing-pack"`)
+e i job falliscono con `E_BACKEND_UNAVAILABLE`. All'avvio l'hub scarica, verifica
+con `sha256` e attiva da solo il pacchetto pinnato per la tua piattaforma: puoi
+anche premere *Installa motore* in Home. **Non** esistono risposte simulate né un
+modello demo da usare in attesa: puoi scaricare e importare GGUF, ma l'inferenza
+reale richiede il motore. I modelli con architetture diverse da `llama` (Qwen,
+Gemma, Phi…) usano il prefisso della propria architettura nei metadati GGUF e
+vengono riletti all'avvio se importati con una versione precedente: senza questo
+il planner rifiutava il job con `E_MODEL_META_MISSING`.
 
 ## 7. Chat
 
@@ -190,13 +206,14 @@ simulate.
    il pulsante per aprire il dettaglio del job.
 
 La chat usa lo stesso motore dell'API: se la chat risponde, anche `/v1` funziona.
-Con il motore mock la risposta è deterministica e marcata `source=simulated`:
-serve a provare il flusso, non a valutare la qualità di un modello.
+Se il motore non è installato la chat si ferma con `E_BACKEND_UNAVAILABLE` e la
+Home/Diagnosi spiegano il rimedio: MeshAI non inventa una risposta.
 
-Da terminale puoi fare la stessa prova:
+Da terminale puoi fare la stessa prova (l'id è quello mostrato da
+`meshai models list`):
 
 ```powershell
-meshai chat --model demo-simulato "Spiega in due frasi cos'e' MeshAI." --stream
+meshai chat --model <id-modello> "Spiega in due frasi cos'e' MeshAI." --stream
 ```
 
 ## 8. Job e monitor
@@ -231,9 +248,12 @@ Pagina **Misure**:
   inventare un numero;
 - i valori non misurabili restano `null` con il motivo.
 
-Con il motore `mock` tutte le misure sono `source=simulated`: sono utili per
-verificare la pipeline, **non** sono prestazioni. Ricorda: nessun guadagno è
-garantito. Un PP tra due PC lenti con Wi-Fi può essere più lento del single.
+Con un motore reale e un modello GGUF le misure sono `source=measured`: su questa
+macchina, in single-node con Qwen2.5-3B-Instruct Q4_K_M, sono stati misurati
+**48 tok/s**. Se il motore non c'è o una misura non è disponibile il valore resta
+`null`/assente, mai inventato. Ricorda: nessun guadagno è garantito. Un PP tra due
+PC lenti con Wi-Fi può essere più lento del single, e il distribuito non è ancora
+stato misurato.
 
 ## 10. Diagnosi
 

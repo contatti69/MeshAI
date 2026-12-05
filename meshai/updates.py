@@ -99,6 +99,14 @@ class ReleaseManifest(BaseModel):
     size_bytes: int = 0
     protocol: int = PROTOCOL_VERSION
     published_by: str = "hub"
+    #: variante **manuale** della stessa release (es. eseguibile unico standalone):
+    #: vuota quando la release ha solo l'artefatto auto installante (wheel).
+    #: Non entra nell'aggiornamento automatico dei nodi: la wheel resta l'unico
+    #: artefatto applicato da `updates.mode`.
+    manual_name: str = ""
+    manual_sha256: str = ""
+    manual_size_bytes: int = 0
+    manual_kind: str = ""
 
     def compact(self) -> dict[str, Any]:
         """Versione ridotta per il beacon di disponibilita'."""
@@ -141,6 +149,22 @@ def sha256_file(path: Path, *, chunk: int = 1024 * 1024) -> str:
                 break
             digest.update(block)
     return digest.hexdigest()
+
+
+def _store_artifact(source: Path, directory: Path, name: str) -> Path:
+    """Copia **atomica** di un artefatto in `directory` con il nome indicato."""
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        shutil.copyfile(source, temp)
+        temp.replace(target)
+    finally:
+        try:
+            temp.unlink()
+        except OSError:  # pragma: no cover - best effort
+            pass
+    return target
 
 
 # ---------------------------------------------------------------------------
@@ -220,8 +244,16 @@ class ReleaseStore:
         channel: str = "stable",
         notes: str = "",
         published_by: str = "hub",
+        manual: str | Path | None = None,
     ) -> dict[str, Any]:
-        """Valida, copia e registra una release; la rende disponibile in LAN."""
+        """Valida, copia e registra una release; la rende disponibile in LAN.
+
+        ``artifact`` è la variante **auto installante** (wheel: la applicano i
+        nodi con ``updates.mode``). ``manual`` è la variante **da installare a
+        mano** (tipicamente l'eseguibile unico standalone): viene copiata nello
+        stesso archivio, verificata con ``sha256`` e registrata nel manifest, ma
+        **non** entra nell'aggiornamento automatico dei nodi.
+        """
         if parse_version(version) is None:
             raise MeshError(
                 "E_RELEASE_INVALID", detail=f"versione non valida: {version!r} (usa X.Y.Z)"
@@ -252,17 +284,10 @@ class ReleaseStore:
                 ),
             )
         digest = sha256_file(source)
-        self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        target = self.artifacts_dir / name
-        temp = target.with_name(target.name + ".tmp")
-        try:
-            shutil.copyfile(source, temp)
-            temp.replace(target)
-        finally:
-            try:
-                temp.unlink()
-            except OSError:  # pragma: no cover - best effort
-                pass
+        # prima si validano tutti gli artefatti, poi si scrive: un errore sulla
+        # variante manuale non lascia la release a metà.
+        manual_fields = self._prepare_manual(manual, name) if manual else {}
+        _store_artifact(source, self.artifacts_dir, name)
         manifest = ReleaseManifest(
             version=str(version),
             channel=channel,  # type: ignore[arg-type]
@@ -271,6 +296,7 @@ class ReleaseStore:
             sha256=digest,
             size_bytes=size,
             published_by=str(published_by)[:80],
+            **manual_fields,
         )
         payload = self._load()
         releases = [item for item in payload.get("releases", []) if item.get("version") != version]
@@ -292,6 +318,39 @@ class ReleaseStore:
         )
         return manifest.model_dump()
 
+    def _prepare_manual(self, manual: str | Path, wheel_name: str) -> dict[str, Any]:
+        """Valida la variante **manuale** della release e la mette in archivio.
+
+        È l'artefatto che l'utente installa a mano (eseguibile unico "tutto
+        compreso"): sta nella stessa release, con il suo `sha256`, ma non viene
+        mai applicato in automatico ai nodi.
+        """
+        source = Path(manual).expanduser()
+        if not source.is_file():
+            raise MeshError(
+                "E_RELEASE_INVALID", detail=f"artefatto manuale non trovato: {source}"
+            )
+        size = source.stat().st_size
+        if size <= 0 or size > MAX_ARTIFACT_BYTES:
+            raise MeshError(
+                "E_RELEASE_INVALID",
+                detail=f"dimensione artefatto manuale non ammessa: {size} byte",
+            )
+        name = safe_artifact_name(source.name)
+        if name == wheel_name:
+            raise MeshError(
+                "E_RELEASE_INVALID",
+                detail="la variante manuale deve avere un nome diverso dalla wheel",
+            )
+        _store_artifact(source, self.artifacts_dir, name)
+        kind = "standalone-exe" if name.lower().endswith(".exe") else "standalone"
+        return {
+            "manual_name": name,
+            "manual_sha256": sha256_file(source),
+            "manual_size_bytes": size,
+            "manual_kind": kind,
+        }
+
     # -- copia locale sul PC (distribuzione e rollback) -----------------------
     @property
     def copies_dir(self) -> Path:
@@ -302,35 +361,52 @@ class ReleaseStore:
         safe_version = re.sub(r"[^0-9A-Za-z._-]", "_", str(version)) or "unknown"
         return self.copies_dir / safe_version
 
-    def write_pc_copy(self, manifest: dict[str, Any]) -> Path | None:
-        """Copia l'artefatto di una release in `<data>/release-copies/<versione>`.
+    def _copy_into(self, source: Path, directory: Path, expected: str = "") -> Path | None:
+        """Copia `source` in `directory` se manca o se il suo sha256 non coincide."""
+        if not source.is_file():
+            return None
+        target = directory / source.name
+        needs_copy = not target.is_file()
+        if not needs_copy and expected:
+            needs_copy = sha256_file(target) != expected
+        if needs_copy:
+            _store_artifact(source, directory, source.name)
+        return target
 
-        La cartella contiene l'artefatto, `release.json` e `SHA256SUMS.txt`; una
-        copia in `latest/` è sempre aggiornata all'ultima release, così il PC ha
-        sempre a disposizione il pacchetto da installare o ridistribuire in LAN.
+    def _copy_manual(self, manifest: dict[str, Any], directory: Path) -> Path | None:
+        """Copia la variante manuale (eseguibile unico) accanto alla wheel."""
+        name = str(manifest.get("manual_name") or "")
+        if not name:
+            return None
+        source = self.artifact_path(name)
+        if source is None:  # pragma: no cover - archivio manomesso
+            logger.warning("variante manuale assente in archivio: %s", name)
+            return None
+        return self._copy_into(source, directory, str(manifest.get("manual_sha256") or ""))
+
+    def write_pc_copy(self, manifest: dict[str, Any]) -> Path | None:
+        """Copia gli artefatti di una release in `<data>/release-copies/<versione>`.
+
+        La cartella contiene la wheel (**variante auto installante**), l'eventuale
+        eseguibile unico (**variante manuale**), `release.json` e
+        `SHA256SUMS.txt`; una copia in `latest/` è sempre aggiornata all'ultima
+        release, così il PC ha sempre a disposizione i pacchetti da installare o
+        ridistribuire in LAN.
         """
         name = str(manifest.get("artifact_name") or "")
         source = self.artifact_path(name)
         if source is None:
             return None
         version = str(manifest.get("version") or "unknown")
-        expected = str(manifest.get("sha256") or "")
         target_dir = self._copy_dir_for(version)
         target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / source.name
-        needs_copy = not target.is_file()
-        if not needs_copy and expected:
-            needs_copy = sha256_file(target) != expected
-        if needs_copy:
-            temp = target.with_name(target.name + ".tmp")
-            try:
-                shutil.copyfile(source, temp)
-                temp.replace(target)
-            finally:
-                try:
-                    temp.unlink()
-                except OSError:  # pragma: no cover - best effort
-                    pass
+        target = self._copy_into(source, target_dir, str(manifest.get("sha256") or ""))
+        if target is None:  # pragma: no cover - artifact_path lo garantisce
+            return None
+        copied = [target]
+        manual = self._copy_manual(manifest, target_dir)
+        if manual is not None:
+            copied.append(manual)
         self._write_copy_metadata(target_dir, manifest)
         latest_dir = self.copies_dir / "latest"
         latest_dir.mkdir(parents=True, exist_ok=True)
@@ -340,16 +416,8 @@ class ReleaseStore:
                     stale.unlink()
                 except OSError:  # pragma: no cover - best effort
                     pass
-        latest_target = latest_dir / target.name
-        temp = latest_target.with_name(latest_target.name + ".tmp")
-        try:
-            shutil.copyfile(target, temp)
-            temp.replace(latest_target)
-        finally:
-            try:
-                temp.unlink()
-            except OSError:  # pragma: no cover - best effort
-                pass
+        for item in copied:
+            self._copy_into(item, latest_dir)
         self._write_copy_metadata(latest_dir, manifest)
         return target
 
@@ -358,10 +426,12 @@ class ReleaseStore:
             directory / "release.json",
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         )
-        atomic_write_text(
-            directory / "SHA256SUMS.txt",
-            f"{manifest.get('sha256')}  {manifest.get('artifact_name')}\n",
-        )
+        lines = []
+        if manifest.get("sha256") and manifest.get("artifact_name"):
+            lines.append(f"{manifest.get('sha256')}  {manifest.get('artifact_name')}")
+        if manifest.get("manual_sha256") and manifest.get("manual_name"):
+            lines.append(f"{manifest.get('manual_sha256')}  {manifest.get('manual_name')}")
+        atomic_write_text(directory / "SHA256SUMS.txt", "\n".join(lines) + "\n")
 
     def sync_copies(self) -> list[str]:
         """Ricrea le copie locali per tutte le release dell'archivio (idempotente).
@@ -420,6 +490,18 @@ class ReleaseStore:
         return {
             "current_version": current,
             "latest": latest,
+            # variante manuale dell'ultima release (eseguibile unico standalone):
+            # `None` quando la release ha solo l'artefatto auto installante
+            "manual": (
+                {
+                    "name": latest.get("manual_name"),
+                    "sha256": latest.get("manual_sha256"),
+                    "size_bytes": latest.get("manual_size_bytes"),
+                    "kind": latest.get("manual_kind"),
+                }
+                if isinstance(latest, dict) and latest.get("manual_name")
+                else None
+            ),
             "releases": [item for item in self.list()],
             "update_available": bool(latest and is_newer(latest.get("version"), current)),
             "artifacts_dir": str(self.artifacts_dir),

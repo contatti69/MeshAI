@@ -16,7 +16,11 @@ UI = ROOT / "meshai" / "ui"
 
 @pytest.mark.slow
 def test_smoke_e2e_hub_nodo():
-    """Avvia due processi MeshAI reali: pairing -> job -> chat -> stop, senza orfani."""
+    """Due processi MeshAI reali: pairing automatico, nodo online, nessun motore simulato.
+
+    La modalita' `--live` (inferenza reale con engine pack e pesi) si esegue a
+    parte: `python scripts/smoke_local.py --live --model <file.gguf>`.
+    """
     script = ROOT / "scripts" / "smoke_local.py"
     result = subprocess.run(
         [sys.executable, str(script)],

@@ -3,7 +3,7 @@
 Responsabilita':
 * pianificare (planner) e persistere job e stage;
 * preparare i nodi (porte RPC allocate dall'hub, `prepare` sul control plane);
-* avviare/fermare il motore (llama.cpp o simulato) e liberare tutto;
+* avviare/fermare il motore (llama.cpp) e liberare tutto;
 * registrare eventi e misure con provenienza;
 * gestire il **degrado dichiarato** quando un nodo sparisce;
 * riconciliare lo stato al riavvio (nessun job "running" fantasma, nessun orfano).
@@ -116,7 +116,7 @@ class JobManager:
                     f"({meta.ctx_max})"
                 ),
             )
-        if self.engine_info.id != "mock" and not self.model_store.file_ok(model):
+        if not self.model_store.file_ok(model):
             raise MeshError(
                 "E_MODEL_FILE_MISSING",
                 detail=(
@@ -549,7 +549,6 @@ class JobManager:
             "bench": bench.model_dump(),
             "speedup": speedup,
             "samples": {"tok_s": tok_values, "ttft_ms": ttft_values},
-            "simulated": self.engine_info.id == "mock",
         }
 
     # -- interni: nodi --------------------------------------------------------

@@ -9,7 +9,7 @@ dell'utente viene inviato.
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 #: Versione del protocollo di controllo hub<->nodo (cap. 8 del prompt di progetto).
 PROTOCOL_VERSION = 1
 #: Nome visibile del prodotto.

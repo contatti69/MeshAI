@@ -1,6 +1,6 @@
 """Chat agentica locale: loop di tool read-only e streaming SSE (come DSH web).
 
-L'agente usa il **motore della mesh** (llama.cpp o simulato) e un protocollo JSON
+L'agente usa il **motore della mesh** (llama.cpp, engine pack verificato) e un protocollo JSON
 semplice, indipendente dal supporto tool-calling del modello:
 
 * nel system prompt sono elencati i tool disponibili;
@@ -150,8 +150,6 @@ class AgentService:
         for record in installed:
             if record.id == raw:
                 return record
-        if self.services.engine_info.id == "mock":
-            return self.services.models.ensure_demo_model()
         if not raw and installed:
             return installed[0]
         raise MeshError(
@@ -169,12 +167,10 @@ class AgentService:
         max_steps: int = MAX_STEPS_DEFAULT,
     ) -> AsyncIterator[dict[str, Any]]:
         record = self.resolve_model(model_id)
-        simulated = self.services.engine_info.id == "mock"
         yield {
             "type": "start",
             "model": record.id,
             "engine": self.services.engine_info.id,
-            "simulated": simulated,
             "tools_enabled": bool(tools_enabled),
             "max_steps": int(max_steps),
             "tool_catalog": self.tool_catalog() if tools_enabled else [],
@@ -230,13 +226,7 @@ class AgentService:
                         "type": "final",
                         "text": final_text,
                         "steps": step,
-                        "simulated": simulated,
                         "job_id": job.id,
-                        "notes": (
-                            "motore simulato: la risposta non e' generata da un modello reale"
-                            if simulated
-                            else ""
-                        ),
                     }
                     return
                 name, args = call
@@ -268,7 +258,6 @@ class AgentService:
                 "type": "final",
                 "text": final_text or "Limite di passi dell'agente raggiunto: prova una domanda piu' specifica.",
                 "steps": steps,
-                "simulated": simulated,
                 "job_id": job.id,
                 "notes": "limite di passi raggiunto",
             }

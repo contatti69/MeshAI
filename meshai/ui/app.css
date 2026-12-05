@@ -193,6 +193,7 @@ tbody tr:hover { background: var(--bg-soft); }
 .notice { border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--bg-elev)); padding: .4rem .55rem; border-radius: var(--radius-sm); font-size: .82rem; }
 .notice.danger { border-left-color: var(--err); background: color-mix(in srgb, var(--err) 9%, var(--bg-elev)); }
 .notice.info { border-left-color: var(--info); background: color-mix(in srgb, var(--info) 9%, var(--bg-elev)); }
+.notice.ok { border-left-color: var(--ok); background: color-mix(in srgb, var(--ok) 9%, var(--bg-elev)); }
 .tag { font-size: .68rem; padding: .02rem .32rem; border: 1px solid var(--border); border-radius: 999px; color: var(--text-dim); }
 .tabs { display: flex; gap: .25rem; margin-bottom: .75rem; flex-wrap: wrap; }
 .tabs button { border: 1px solid var(--border); background: transparent; color: var(--text-dim); padding: .3rem .7rem; border-radius: 999px; cursor: pointer; font: inherit; font-size: .82rem; }

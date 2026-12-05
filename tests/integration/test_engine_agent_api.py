@@ -118,7 +118,8 @@ async def test_agent_tools_e_stream(hub_api, hub):
     tools = (await hub_api.get("/api/agent/tools")).json()
     names = {tool["name"] for tool in tools["tools"]}
     assert {"system_status", "list_nodes", "plan_model", "recommend_models"} <= names
-    assert tools["simulated"] is True
+    assert tools["engine"]["id"] == "llamacpp"
+    assert "simulated" not in tools
 
     response = await hub_api.post(
         "/api/agent/chat",
@@ -135,7 +136,7 @@ async def test_agent_tools_e_stream(hub_api, hub):
             events.append(json.loads(line[5:].strip()))
     assert events, response.text[:400]
     assert events[0]["type"] == "start"
-    assert events[0]["simulated"] is True
+    assert "simulated" not in events[0]
     assert any(event["type"] == "final" for event in events)
 
 

@@ -1,12 +1,15 @@
 # Installazione su macOS
 
 **Sistemi**: macOS 13 (Ventura) o superiore · **Architetture**: arm64 (Apple
-Silicon) e Intel (best effort) · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
+Silicon) e Intel (best effort) · **Versione**: 0.4.0 · **Python richiesto**: 3.11+
+(solo per i sorgenti e la wheel; l'eseguibile unico non richiede Python)
 
 > **Stato**: installazione **dai sorgenti** descritta per macOS; l'ambiente di
 > verifica dei test è Windows. `meshai` e `python -m meshai` **funzionano**.
 > `.dmg`/`.app` sono script e template in `packaging/macos/`, ma **nessuna build
-> è stata prodotta o notarizzata** qui. Nessuna cella Metal è confermata.
+> è stata prodotta o notarizzata** qui. La variante manuale (`*-standalone`) è
+> costruita da `scripts/build_all.sh` ed è verificata solo su Windows. Nessuna
+> cella Metal è confermata.
 > Stato aggiornato: [`../README.md`](../README.md).
 
 ---
@@ -84,19 +87,25 @@ meshai node --hub http://192.168.1.10:8789
 meshai pair --code 12345678 --hub http://192.168.1.10:8789 && meshai node
 ```
 
-Senza engine pack il motore è `mock` (simulato): la chat usa `demo-simulato` e
-le misure sono `source=simulated`.
+All'avvio l'hub scarica, verifica con `sha256` e attiva da solo l'engine pack
+pinnato per macOS. Senza pack il motore è **non disponibile**
+(`source="missing-pack"`) e i job falliscono con `E_BACKEND_UNAVAILABLE`: non ci
+sono risposte simulate né un modello demo.
 
 ## 3. Installazione dal pacchetto (template presenti, nessuna build eseguita)
 
 | Artefatto | Note |
 |---|---|
-| `MeshAI-0.2.5-arm64.dmg` | contiene `MeshAI.app` (launcher che apre il browser) |
+| `MeshAI-0.4.0-macos-arm64-standalone` | **variante manuale**: un solo eseguibile con tutto incluso (Python, dipendenze, GUI), nessuna installazione |
+| `MeshAI-0.4.0-arm64.dmg` | contiene `MeshAI.app` (launcher che apre il browser) |
 | `MeshAI.app` | minima 13; WebView nativa in v1, browser di sistema nel MVP |
 
 Lo script `packaging/macos/build_dmg.sh` e i template (`Info.plist`,
 `entitlements.plist`, `net.meshai.node.plist`) esistono, ma **nessun pacchetto è
 stato prodotto** e **non c'è notarizzazione**: la firma è prevista per v1.
+L'eseguibile unico è prodotto da `bash scripts/build_all.sh` (spec
+`packaging/pyinstaller/portable.spec`); in questo ambiente la build è stata
+verificata solo su Windows.
 
 ## 4. Gatekeeper e permessi (leggere prima di aprire l'app)
 
@@ -214,7 +223,7 @@ Dai sorgenti: `deactivate` ed elimina `.venv/`.
 | `E_PORT_IN_USE` | porta occupata | `lsof -iTCP:8788 -sTCP:LISTEN` |
 | `E_VRAM_INSUFFICIENT` | memoria unificata insufficiente | riduci ctx/layer o single-node |
 | Venv con Python sbagliato | `python3` è la versione di sistema | `brew install python@3.12` e ricrea il venv |
-| «motore simulato attivo» | nessun engine pack installato | installa un engine pack verificato per l'inferenza reale |
+| «LLAMA.CPP DA INSTALLARE» o `E_BACKEND_UNAVAILABLE` | nessun engine pack installato o download non riuscito | lascia completare l'installazione automatica all'avvio, oppure premi *Installa motore* in Home (sha256 verificato) |
 
 Log: `~/Library/Logs/MeshAI/`. Diagnosi: `meshai diag`.
 

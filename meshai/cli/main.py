@@ -385,8 +385,6 @@ def cmd_bench(args: argparse.Namespace) -> int:
         print(f"speedup vs baseline single: {speedup['value']}x ({speedup.get('formula')})")
     else:
         print(f"speedup: non disponibile ({speedup.get('reason')})")
-    if payload.get("simulated"):
-        print("NOTA: motore simulato attivo (source=simulated), non un modello reale")
     return 0
 
 
@@ -457,6 +455,7 @@ def cmd_release(args: argparse.Namespace) -> int:
                 "artifact_path": args.artifact,
                 "channel": args.channel,
                 "notes": args.notes or "",
+                "manual_path": getattr(args, "manual", None),
             },
         )
         if getattr(args, "json", False):
@@ -468,6 +467,12 @@ def cmd_release(args: argparse.Namespace) -> int:
                 f"versione {release.get('version')} · canale {release.get('channel')} · "
                 f"sha256 {str(release.get('sha256'))[:16]}… · annunciata a {payload.get('announced_to', 0)} destinatari"
             )
+            if release.get("manual_name"):
+                print(
+                    f"variante manuale: {release.get('manual_name')} "
+                    f"({release.get('manual_size_bytes')} byte, "
+                    f"sha256 {str(release.get('manual_sha256'))[:16]}…)"
+                )
             print(
                 "I nodi accoppiati la ricevono nell'heartbeat; con updates.mode=stage "
                 "la scaricano e verificano in automatico."
@@ -502,6 +507,12 @@ def cmd_release(args: argparse.Namespace) -> int:
             f"  - {item.get('version')} · {item.get('channel')} · {item.get('artifact_name')} "
             f"· {item.get('size_bytes')} byte · {str(item.get('sha256'))[:12]}…"
         )
+        if item.get("manual_name"):
+            print(
+                f"    variante manuale: {item.get('manual_name')} "
+                f"· {item.get('manual_size_bytes')} byte "
+                f"· {str(item.get('manual_sha256'))[:12]}…"
+            )
     return 0
 
 
@@ -770,7 +781,12 @@ def build_parser() -> argparse.ArgumentParser:
     r_list.set_defaults(func=cmd_release)
     r_publish = release_sub.add_parser("publish", help="pubblica una nuova release")
     r_publish.add_argument("version", help="versione X.Y.Z")
-    r_publish.add_argument("--artifact", required=True, help="wheel/pacchetto della release")
+    r_publish.add_argument("--artifact", required=True, help="wheel/pacchetto della release (auto installante)")
+    r_publish.add_argument(
+        "--manual",
+        default=None,
+        help="eseguibile unico della stessa release (variante da installare a mano)",
+    )
     r_publish.add_argument("--channel", choices=["stable", "patch"], default="stable")
     r_publish.add_argument("--notes", default="", help="note della release")
     r_publish.add_argument("--json", action="store_true")

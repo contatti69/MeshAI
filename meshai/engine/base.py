@@ -67,7 +67,7 @@ class EngineSession(Protocol):
 
 
 class EngineBackend(Protocol):
-    """Motore installabile (llama.cpp, mock, estensioni v1)."""
+    """Motore installabile (llama.cpp, estensioni v1)."""
 
     id: str
 

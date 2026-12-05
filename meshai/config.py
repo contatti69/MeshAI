@@ -246,7 +246,10 @@ class PairingSection(BaseModel):
 
 
 class EngineSection(BaseModel):
-    backend: Literal["auto", "llamacpp", "mock"] = "auto"
+    #: `auto` = usa l'engine pack llama.cpp installato (e lo installa all'avvio
+    #: se manca); `llamacpp` = richiesta esplicita dello stesso motore. Il vecchio
+    #: valore `mock` (motore simulato) non esiste piu': viene migrato a `auto`.
+    backend: Literal["auto", "llamacpp"] = "auto"
     margin_vram: float = 0.15
     ctx_default: int = 8192
     #: cartella degli engine pack; vuoto = <data>/engine
@@ -529,6 +532,13 @@ def _migrate_data(data: dict[str, Any]) -> dict[str, Any]:
     """Migrazione dei campi da versioni precedenti (idempotente, mai distruttiva)."""
     merged = dict(data)
     merged.setdefault("version", CONFIG_VERSION)
+    engine = merged.get("engine")
+    if isinstance(engine, dict) and str(engine.get("backend") or "").strip().lower() == "mock":
+        # il motore simulato e' stato rimosso: si torna alla selezione automatica
+        # dell'engine pack llama.cpp (installato all'avvio se manca)
+        migrated = dict(engine)
+        migrated["backend"] = "auto"
+        merged["engine"] = migrated
     return merged
 
 

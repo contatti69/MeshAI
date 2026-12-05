@@ -137,6 +137,58 @@ def test_copia_release_sul_pc(tmp_path, paths):
     assert view["pc_copies"] == ["9.9.9"]
 
 
+def test_store_publish_con_variante_manuale(tmp_path, paths):
+    """La release porta sia la wheel (auto installante) sia l'eseguibile unico."""
+    store = ReleaseStore(paths)
+    wheel = tmp_path / "meshai-9.9.9-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04 wheel di test")
+    exe = tmp_path / "MeshAI-9.9.9-windows-x64-standalone.exe"
+    exe.write_bytes(b"MZ eseguibile unico di test")
+
+    manifest = store.publish("9.9.9", wheel, manual=exe, channel="patch")
+
+    assert manifest["artifact_name"] == wheel.name
+    assert manifest["manual_name"] == exe.name
+    assert manifest["manual_sha256"] == sha256_file(exe)
+    assert manifest["manual_size_bytes"] == exe.stat().st_size
+    assert manifest["manual_kind"] == "standalone-exe"
+    # entrambi gli artefatti finiscono nell'archivio servito in LAN
+    assert store.artifact_path(wheel.name) is not None
+    assert store.artifact_path(exe.name) is not None
+    # la copia locale sul PC contiene entrambe le varianti, per versione e latest
+    for directory in (store.copies_dir / "9.9.9", store.copies_dir / "latest"):
+        assert (directory / wheel.name).is_file()
+        assert (directory / exe.name).is_file()
+        sums = (directory / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+        assert sums == [
+            f"{manifest['sha256']}  {wheel.name}",
+            f"{manifest['manual_sha256']}  {exe.name}",
+        ]
+        copied = json.loads((directory / "release.json").read_text(encoding="utf-8"))
+        assert copied["manual_name"] == exe.name
+    view = store.view("9.9.9")
+    assert view["manual"] == {
+        "name": exe.name,
+        "sha256": manifest["manual_sha256"],
+        "size_bytes": exe.stat().st_size,
+        "kind": "standalone-exe",
+    }
+
+
+def test_store_rifiuta_variante_manuale_non_valida(tmp_path, paths):
+    store = ReleaseStore(paths)
+    wheel = tmp_path / "meshai-9.9.9-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04 wheel di test")
+    # file assente: la release non viene registrata
+    with pytest.raises(MeshError):
+        store.publish("9.9.9", wheel, manual=tmp_path / "assente.exe")
+    assert store.latest() is None
+    # stesso nome della wheel: rifiutato (non si sovrascrive l'auto installante)
+    with pytest.raises(MeshError):
+        store.publish("9.9.9", wheel, manual=wheel)
+    assert store.latest() is None
+
+
 def test_sync_copies_rigenera_le_copie_pc(tmp_path, paths):
     store = ReleaseStore(paths)
     _artifact(tmp_path, "meshai-1.0.0.whl")

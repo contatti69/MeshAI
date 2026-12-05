@@ -39,7 +39,11 @@ def _check_key(services: "HubServices", authorization: str | None) -> None:
 
 
 def _resolve_model(services: "HubServices", requested: str | None) -> ModelRecord:
-    """Accetta sia `meshai/<id>` sia l'id nudo; con motore mock crea la demo."""
+    """Accetta sia `meshai/<id>` sia l'id nudo fra i modelli **installati**.
+
+    Nessun modello implicito o dimostrativo: senza file GGUF reali la richiesta
+    fallisce con `E_MODEL_NOT_FOUND`.
+    """
     raw = (requested or "").strip()
     if raw.startswith("meshai/"):
         raw = raw[len("meshai/"):]
@@ -47,14 +51,8 @@ def _resolve_model(services: "HubServices", requested: str | None) -> ModelRecor
     for record in installed:
         if record.id == raw:
             return record
-    if services.engine_info.id == "mock":
-        demo = services.models.ensure_demo_model()
-        if not raw or raw == demo.id:
-            return demo
     if not raw and installed:
         return installed[0]
-    if not raw and services.engine_info.id == "mock":
-        return services.models.ensure_demo_model()
     raise MeshError(
         "E_MODEL_NOT_FOUND",
         detail=f"modello richiesto non installato: {requested!r}",

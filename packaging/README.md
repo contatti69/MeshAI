@@ -3,10 +3,12 @@
 Guida breve agli artefatti e ai comandi di build. Riferimenti: cap. 14
 (multipiattaforma), 15 (packaging e release), 17.2 (test obbligatori).
 
-> **Stato reale**: spec, script e workflow sono presenti e coerenti con il
-> codice, ma **nessuna build è stata eseguita in questo ambiente** (Windows,
-> Python 3.13.2). Non esistono `dist/`, installer firmati, AppImage o DMG
-> prodotti qui: i passi sotto sono il contratto di build, non un esito.
+> **Stato reale (release 0.4.0)**: la build dell'**eseguibile unico**
+> (`packaging/pyinstaller/portable.spec`) è stata **eseguita e verificata** su
+> questo ambiente (Windows 10, Python 3.13.2): `dist/MeshAI.exe` avvia l'hub,
+> serve la GUI e riporta `/api/status` con il motore attivo. Le build one-folder
+> hub/nodo, l'installer Inno Setup firmato, `.deb`/`.dmg`/AppImage **non** sono
+> state eseguite qui: per quelli i passi sotto restano il contratto di build.
 
 ## Artefatti per sistema (cap. 15.1)
 
@@ -14,15 +16,46 @@ Guida breve agli artefatti e ai comandi di build. Riferimenti: cap. 14
 |---|---|---|
 | Windows | `dist/MeshAI-<ver>-setup.exe` | Inno Setup su `packaging/windows/installer.iss` |
 | Windows | `dist/MeshAI-<ver>-windows-x64-portable.zip` | `packaging/windows/portable.ps1` |
+| Windows | `dist/MeshAI-<ver>-windows-x64-standalone.exe` | `scripts/build_all.ps1` (spec `packaging/pyinstaller/portable.spec`) |
 | Linux | `dist/meshai_<ver>_amd64.deb` | `packaging/linux/deb/build_deb.sh` |
 | Linux | `dist/MeshAI-<ver>-linux-x64.tar.gz` | `scripts/build_all.sh` |
+| Linux | `dist/MeshAI-<ver>-linux-x64-standalone` | `scripts/build_all.sh` (stessa spec) |
 | Linux | `dist/MeshAI-<ver>-x86_64.AppImage` | ricetta in `packaging/linux/appimage.yml` (manuale) |
 | macOS | `dist/MeshAI-<ver>-arm64.dmg` | `packaging/macos/build_dmg.sh` |
+| macOS | `dist/MeshAI-<ver>-macos-arm64-standalone` | `scripts/build_all.sh` (stessa spec) |
 | tutti | `dist/SHA256SUMS` | `build_all.ps1` / `build_all.sh` / job release |
 
 I pesi dei modelli **non** sono nei pacchetti: si scaricano al primo avvio con
 verifica `sha256` (cap. 15.1). Gli engine pack (CUDA/Vulkan/Metal) sono
 opzionali e dichiarati.
+
+## Due varianti della release (auto installante · manuale)
+
+| Variante | Artefatto | Come si installa |
+|---|---|---|
+| **auto installante** | `meshai-<ver>-py3-none-any.whl` (+ `setup.exe` quando prodotto) | l'hub la pubblica in LAN e i nodi la scaricano/verificano/applicano da soli (`meshai release publish`, `updates.mode`) |
+| **manuale** | `MeshAI-<ver>-<piattaforma>-standalone[.exe]` | si copia dove si vuole e si lancia: nessun Python, nessuna cartella `_internal`, nessun admin |
+
+L'eseguibile unico è prodotto da `packaging/pyinstaller/portable.spec`
+(PyInstaller **one-file**, `console=True`) e contiene interprete, dipendenze, GUI
+e manifest; i modelli e l'engine pack restano scaricati al primo avvio con
+verifica `sha256`, come per ogni altra variante. È **polimorfo**: senza argomenti
+avvia l'hub (GUI nel browser), con `node` il nodo, con un sottocomando la CLI.
+Le due varianti convivono nella stessa release: la copia locale sul PC
+(`release-copies/<versione>/` e `latest/`) contiene entrambe. Si pubblicano
+insieme con:
+
+```powershell
+meshai release publish 0.4.0 `
+  --artifact dist\meshai-0.4.0-py3-none-any.whl `
+  --manual   dist\MeshAI-0.4.0-windows-x64-standalone.exe `
+  --channel patch --notes "…"
+```
+
+Il manifest (`release.json`) registra `manual_name`, `manual_sha256`,
+`manual_size_bytes` e `manual_kind`; la variante manuale **non** entra
+nell'aggiornamento automatico dei nodi. L'API accetta lo stesso dato in
+`manual_path` su `POST /api/releases/publish`.
 
 ## Prerequisiti
 
@@ -39,6 +72,7 @@ opzionali e dichiarati.
 ```powershell
 # Windows
 powershell -ExecutionPolicy Bypass -File scripts\build_all.ps1
+python -m PyInstaller --clean --noconfirm packaging\pyinstaller\portable.spec
 powershell -ExecutionPolicy Bypass -File packaging\windows\portable.ps1
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\installer.iss
 ```
@@ -56,14 +90,16 @@ bash packaging/macos/build_dmg.sh --no-sign
 ```
 
 `build_all` produce i due bundle PyInstaller one-folder (`dist/MeshAI-Hub`,
-`dist/MeshAI-Node`), gli archivi e i checksum. Gli installer leggono solo da
-`dist/`.
+`dist/MeshAI-Node`), l'eseguibile unico `dist/MeshAI-<ver>-<piattaforma>-standalone`
+(one-file, variante manuale), gli archivi e i checksum. Gli installer leggono solo
+da `dist/`.
 
 ## Struttura
 
 ```
 packaging/
 ├── pyinstaller/   hub.spec · node.spec        bundle one-folder
+│                  portable.spec               eseguibile unico (one-file)
 ├── windows/       installer.iss · portable.ps1 · service.ps1
 ├── linux/         meshai.desktop · meshai-{hub,node}.service
 │                  appimage.yml · deb/{DEBIAN/control,build_deb.sh}

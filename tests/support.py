@@ -93,17 +93,17 @@ def build_gguf(
     metadata: dict[str, Any] = {
         "general.architecture": architecture,
         "general.file_type": file_type,
-        "llama.block_count": n_layers,
-        "llama.embedding_length": hidden,
-        "llama.attention.head_count": n_heads,
-        "llama.attention.head_count_kv": n_kv_heads,
-        "llama.context_length": ctx_max,
-        "llama.vocab_size": vocab,
+        f"{architecture}.block_count": n_layers,
+        f"{architecture}.embedding_length": hidden,
+        f"{architecture}.attention.head_count": n_heads,
+        f"{architecture}.attention.head_count_kv": n_kv_heads,
+        f"{architecture}.context_length": ctx_max,
+        f"{architecture}.vocab_size": vocab,
     }
     if chat_template:
         metadata["tokenizer.chat_template"] = "{{ messages }}"
     if omit_layers:
-        metadata.pop("llama.block_count", None)
+        metadata.pop(f"{architecture}.block_count", None)
     if extra:
         metadata.update(extra)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,8 +131,8 @@ def make_manifest(
     vram_total_gb: float | None = 12.0,
     ram_free_gb: float | None = 16.0,
     cores: int = 8,
-    build_id: str = "mock-0.1.0",
-    engine_id: str = "mock",
+    build_id: str = "b12977-test",
+    engine_id: str = "llamacpp",
     http_port: int = 8790,
     private_ip: str = "127.0.0.1",
     score_hint: float | None = None,
@@ -202,6 +202,17 @@ def make_model_record(
     )
 
 
+def install_fake_model(services, *, model_id: str = "modello-test", n_layers: int = 32):
+    """Crea un GGUF fittizio e lo registra nello store dell'hub.
+
+    I test non hanno pesi reali: il motore di test (`tests/fake_engine.py`) non
+    legge il file, ma la pipeline richiede un modello con un file GGUF valido.
+    """
+    target = services.paths.models_dir / "test" / f"{model_id}.gguf"
+    build_gguf(target, n_layers=n_layers)
+    return services.models.import_gguf(target, license_name="test", accept=True, copy=False)
+
+
 def register_node(services, manifest, *, node_id: str | None = None, status: str = "online"):
     """Inserisce un nodo finto nel DB dell'hub (senza pairing reale)."""
     from meshai.db import utcnow_iso
@@ -255,7 +266,7 @@ class FakeNodeClient:
 
             raise MeshError("E_VRAM_INSUFFICIENT", detail="test: prepare fallita")
         FakeNodeClient.prepared[payload["job_id"]] = payload
-        return {"ok": True, "ready_ms": 12, "load_ms": 40, "source": "simulated"}
+        return {"ok": True, "ready_ms": 12, "load_ms": 40, "source": "test"}
 
     async def stop(self, job_id: str, *, force: bool = False):
         FakeNodeClient.calls.append(("stop", {"job_id": job_id, "force": force}))

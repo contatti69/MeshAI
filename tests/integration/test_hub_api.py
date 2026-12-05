@@ -1,4 +1,4 @@
-"""Test di integrazione dell'API hub (in-process, motore simulato)."""
+"""Test di integrazione dell'API hub (in-process, motore di test della suite)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ NODE_HEALTH_FINTO = {
     "node_id": "nodo-scan-test",
     "paired": True,
     "approved": True,
-    "engine": {"id": "mock"},
+    "engine": {"id": "llamacpp"},
     "uptime_s": 12.0,
 }
 
@@ -31,11 +31,12 @@ async def test_status_hub(hub_api):
     assert status["role"] == "hub"
     assert status["mode"] == "lan"
     assert status["version"]
-    assert status["engine"]["id"] == "mock"
+    assert status["engine"]["id"] == "llamacpp"
+    assert status["engine"]["available"] is True
     assert status["nodes"]["total"] >= 1  # nodo locale dell'hub
     assert status["federation"]["enabled"] is False
     assert status["federation"]["implemented"] is False
-    assert any("simulato" in warning for warning in status["warnings"])
+    assert not any("simulat" in warning.lower() for warning in status["warnings"])
 
 
 @pytest.mark.asyncio
@@ -66,7 +67,7 @@ async def test_nodi_elenco_e_locale(hub_api):
     local = payload["nodes"][0]
     assert local["is_local"] is True
     assert local["status"] == "online"
-    assert local["engine"]["id"] == "mock"
+    assert local["engine"]["id"] == "llamacpp"
 
 
 @pytest.mark.asyncio
@@ -89,18 +90,18 @@ async def test_nodo_sconosciuto_404(hub_api):
 
 
 @pytest.mark.asyncio
-async def test_modelli_catalogo_e_demo(hub_api):
+async def test_modelli_catalogo_e_installati(hub_api):
     response = await hub_api.get("/api/models")
     payload = response.json()
     assert len(payload["catalog"]) >= 5
     ids = {item["id"] for item in payload["installed"]}
-    assert "demo-simulato" in ids
+    assert "modello-test" in ids
     assert payload["models_dir"]
 
 
 @pytest.mark.asyncio
 async def test_dettaglio_modello_e_fit(hub_api):
-    response = await hub_api.get("/api/models/demo-simulato")
+    response = await hub_api.get("/api/models/modello-test")
     payload = response.json()
     assert payload["meta"]["n_layers"] == 32
     assert payload["fit"]
@@ -120,7 +121,7 @@ async def test_accept_license(hub_api):
 
 @pytest.mark.asyncio
 async def test_plan_dry_run(hub_api):
-    response = await hub_api.post("/api/plan", json={"model_id": "demo-simulato", "ctx": 4096})
+    response = await hub_api.post("/api/plan", json={"model_id": "modello-test", "ctx": 4096})
     assert response.status_code == 200
     payload = response.json()
     assert payload["plan"]["ok"] is True
@@ -141,7 +142,7 @@ async def test_chat_e_stop_job(hub_api, hub):
     response = await hub_api.post(
         "/v1/chat/completions",
         json={
-            "model": "demo-simulato",
+            "model": "modello-test",
             "messages": [{"role": "user", "content": "Ciao MeshAI"}],
             "stream": False,
             "max_tokens": 16,
@@ -151,7 +152,7 @@ async def test_chat_e_stop_job(hub_api, hub):
     payload = response.json()
     assert payload["choices"][0]["message"]["content"]
     assert payload["meshai"]["job_id"]
-    assert payload["meshai"]["source"] == "simulated"
+    assert payload["meshai"]["source"] == "test"
     job_id = payload["meshai"]["job_id"]
 
     job = (await hub_api.get(f"/api/jobs/{job_id}")).json()
@@ -176,11 +177,11 @@ async def test_chat_e_stop_job(hub_api, hub):
 async def test_chat_riusa_job_running(hub_api):
     first = await hub_api.post(
         "/v1/chat/completions",
-        json={"model": "demo-simulato", "messages": [{"role": "user", "content": "uno"}], "max_tokens": 8},
+        json={"model": "modello-test", "messages": [{"role": "user", "content": "uno"}], "max_tokens": 8},
     )
     second = await hub_api.post(
         "/v1/chat/completions",
-        json={"model": "demo-simulato", "messages": [{"role": "user", "content": "due"}], "max_tokens": 8},
+        json={"model": "modello-test", "messages": [{"role": "user", "content": "due"}], "max_tokens": 8},
     )
     assert first.json()["meshai"]["job_id"] == second.json()["meshai"]["job_id"]
     await hub_api.post(f"/api/jobs/{first.json()['meshai']['job_id']}/stop")
@@ -193,7 +194,7 @@ async def test_chat_stream_sse(hub_api):
         "POST",
         "/v1/chat/completions",
         json={
-            "model": "demo-simulato",
+            "model": "modello-test",
             "messages": [{"role": "user", "content": "stream"}],
             "stream": True,
             "max_tokens": 12,
@@ -235,14 +236,14 @@ async def test_v1_errori_openai(hub_api):
     embeddings = await hub_api.post("/v1/embeddings", json={"input": "x"})
     assert embeddings.status_code == 501
     assert embeddings.json()["error"]["code"] == "E_UNSUPPORTED"
-    invalid = await hub_api.post("/v1/chat/completions", json={"model": "demo-simulato"})
+    invalid = await hub_api.post("/v1/chat/completions", json={"model": "modello-test"})
     assert invalid.status_code == 422
 
 
 @pytest.mark.asyncio
 async def test_job_con_ctx_oltre_limite(hub_api):
     response = await hub_api.post(
-        "/api/jobs", json={"model_id": "demo-simulato", "ctx": 999999}
+        "/api/jobs", json={"model_id": "modello-test", "ctx": 999999}
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] in {"E_VALIDATION", "E_MODEL_META_MISSING"}
@@ -336,11 +337,11 @@ async def test_api_key_locale(hub_api, hub):
 
 @pytest.mark.asyncio
 async def test_bench_metrics(hub_api):
-    bench = await hub_api.post("/api/bench", json={"model_id": "demo-simulato", "repeat": 1})
+    bench = await hub_api.post("/api/bench", json={"model_id": "modello-test", "repeat": 1})
     assert bench.status_code == 200
     payload = bench.json()
     assert payload["bench"]["tok_s"] is not None
-    assert payload["simulated"] is True
+    assert "simulated" not in payload
     metrics = (await hub_api.get("/api/metrics?hours=1")).json()
     assert metrics["bench"]
 
@@ -530,7 +531,7 @@ async def test_scansione_alimenta_rete_disponibilita(hub_api, hub):
                 "node_id": "nodo-avail",
                 "paired": True,
                 "approved": True,
-                "engine": {"id": "mock"},
+                "engine": {"id": "llamacpp"},
                 "uptime_s": 5.0,
             },
             "/node/availability": {
@@ -931,7 +932,7 @@ async def test_nodo_revocato_non_si_riautentica_in_automatico(control_api, hub_a
 
 @pytest.mark.asyncio
 async def test_auto_pair_usa_l_indirizzo_annunciato_non_la_sorgente(hub, monkeypatch):
-    """Il beacon può arrivare da un'interfaccia virtuale (Hyper-V/WSL): per
+    """Il beacon puÃ² arrivare da un'interfaccia virtuale (Hyper-V/WSL): per
     contattare il nodo si usa l'indirizzo che il nodo dichiara in
     `network.private_ip`, e basta che **uno** dei due sia locale per l'hub."""
     calls: list[tuple] = []

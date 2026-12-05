@@ -27,7 +27,7 @@ NODE_HEALTH = {
     "node_id": "nodo-test",
     "paired": True,
     "approved": True,
-    "engine": {"id": "mock"},
+    "engine": {"id": "llamacpp"},
     "uptime_s": 42.0,
 }
 HUB_HEALTH = {

@@ -138,7 +138,7 @@ export function renderAgent(state) {
           <span class="muted">${t("agent.tools_label")}</span></label>
         <button class="btn btn-sm" data-action="agent-clear" ${agent.running ? "disabled" : ""}>${t("agent.clear")}</button>
       </div></div>
-    ${agent.simulated ? `<div class="notice">${t("agent.simulated_note")}</div>` : ""}
+    ${!state.status.engine.available ? `<div class="notice danger">${t("agent.engine_missing_note")}</div>` : ""}
     <div class="agent-shell">
       <div class="agent-scroll" id="agent-scroll">
         <div class="agent-column">
@@ -182,7 +182,6 @@ function applyAgentEvent(turn, event) {
   switch (event.type) {
     case "start":
       turn.engine = event.engine;
-      turn.simulated = event.simulated;
       break;
     case "step":
       stepFor(turn, event.step).status = "running";

@@ -1,0 +1,96 @@
+Verifica live - attivazione di llama.cpp all'avvio e inferenza reale (Windows 11, GTX 1060 6 GB)
+================================================================================================
+
+Ambiente: MeshAI avviato con `meshai start` (pythonw, stessa riga di comando degli
+shortcut), dati reali in %LOCALAPPDATA%\MeshAI e %USERPROFILE%\MeshAI\models:
+  engine pack   b12977-win-x64-vulkan  (setup in docs/evidence/engine_install_2026-12-05.txt)
+  modelli       qwen2.5-3b-instruct-q4_k_m (1,93 GB), gemma-2-9b-it-q4_k_m (5,76 GB)
+
+1) Rimozione del motore simulato e pulizia dei dati delle versioni precedenti
+-----------------------------------------------------------------------------
+Riavvio con il codice senza motore mock: il DB conteneva ancora il record
+`demo-simulato` (source=builtin:simulated) e i due modelli reali importati dalle
+versioni precedenti con metadati incompleti (n_layers=null, hidden=null).
+
+Log dell'avvio (logs/hub.log):
+  INFO models   "metadati GGUF riletti per i modelli installati"
+                model_ids = ['qwen2.5-3b-instruct-q4_k_m', 'gemma-2-9b-it-q4_k_m']
+  INFO api      hub pronto
+
+/api/models dopo l'avvio:
+  qwen2.5-3b-instruct-q4_k_m  layers=36 hidden=2048 ctx_max=32768 arch=qwen2  file_ok=true
+  gemma-2-9b-it-q4_k_m        layers=42 hidden=3584 ctx_max=8192  arch=gemma2 file_ok=true
+  demo-simulato               non presente (record builtin:simulated rimosso)
+
+Nota sulla causa: il parser GGUF leggeva solo le chiavi `llama.*`/`general.*`; qwen2
+e gemma2 usano `qwen2.block_count`, `qwen2.embedding_length`, `gemma2.*`, quindi i
+modelli restavano senza i campi richiesti dal planner (`E_MODEL_META_MISSING`).
+La correzione legge il prefisso dell'architettura e `ModelStore.refresh_metadata()`
+ripara i record gia' installati all'avvio dell'hub.
+
+2) Installazione/attivazione del motore in evidenza all'avvio
+-------------------------------------------------------------
+Log dell'avvio (logs/hub.log), in ordine:
+  INFO engine   "motore: manutenzione all'avvio (installazione se mancante, controllo aggiornamenti)"
+                engine_dir=%LOCALAPPDATA%\MeshAI\engine, installed=b12977-win-x64-vulkan,
+                auto_install=true, update_check=true
+  INFO app      "hub avviato"  engine=llamacpp, engine_build=b12977-win-x64-vulkan,
+                engine_available=true, engine_install_state=installed
+  INFO engine   "motore llama.cpp attivo all'avvio"
+                engine=llamacpp build=b12977-win-x64-vulkan version=b12977 available=true
+
+/api/status:
+  version=0.3.0 engine.id=llamacpp engine.available=true
+  build_id=b12977-win-x64-vulkan devices=[cpu, vulkan] rpc_base_port=50052
+  engine_install.state=installed, installed_version=b12977, latest_version=b12977,
+  update_available=false, channel=pinned, checked_at=2026-12-05T18:06:58Z
+  warnings: nessun avviso "motore simulato"
+
+GUI (headless Chrome, /#/home): badge in basso a sinistra
+  "LLAMA.CPP · b12977-win-x64-vulkan" (verde, badge-ok)
+banner verde in Home:
+  "llama.cpp b12977 attivo
+   Installato e attivato automaticamente all'avvio di MeshAI su cpu, vulkan.
+   Controllo aggiornamenti all'avvio: 05/12/2026, 19:06:58 (canale pinned)."
+Screenshot: docs/evidence/home_engine_active_2026-12-05.png
+
+3) Inferenza reale dall'hub avviato (POST /v1/chat/completions)
+---------------------------------------------------------------
+modello qwen2.5-3b-instruct-q4_k_m, ctx 8192, max_tokens 96, stream=false:
+  HTTP 200 in 8,7 s (primo caricamento del modello su Vulkan)
+  mshai = {job_id: job-36dbd8f978, strategy: single, tok_s: 39.0, ttft_ms: 1959.7,
+           source: "measured", nodes: 1}
+  risposta: "Un laptop con GPU 6 GB ha sufficiente memoria di lavoro per eseguire
+             il modello da 3 miliardi di parametri..."
+
+stream=true (SSE):
+  66 chunk in 2,0 s (token reali generati da llama-server)
+
+stop del job:
+  POST /api/jobs/job-36dbd8f978/stop -> 200 status=stopped
+  eventi: job_created, job_preparing, job_running, job_stopping, job_stopped
+  job attivi dopo lo stop: 0 · processi llama-server residui: 0
+
+CLI (`meshai chat --model qwen2.5-3b-instruct-q4_k_m`):
+  risposta + "[job job-0029916dd9 · single · tok/s 49.7 · TTFT 578.2 ms · fonte measured]"
+
+4) Smoke test riproducibile
+---------------------------
+  python scripts/smoke_local.py --live --model <qwen2.5-3b...gguf>
+    engine pack reale b12977-win-x64-vulkan rilevato, modello importato senza copia
+    job creato, chat non-stream 200, misure source=measured, tok/s 48.0, 34 chunk SSE
+    stop job, report 3415 byte, nessun processo del motore orfano
+    -> SMOKE OK: auto-auth locale (senza codice) -> nodo online -> inferenza reale llama.cpp
+
+  python scripts/smoke_local.py            (senza engine pack)
+    motore llamacpp non disponibile (source=missing-pack), nessun modello installato,
+    richiesta /v1 senza modello -> 404 E_MODEL_NOT_FOUND (nessuna demo implicita),
+    /api/diag -> "nessun engine pack llama.cpp installato"
+    -> SMOKE OK ... senza motore (nessuna risposta simulata)
+
+5) Suite automatizzata
+----------------------
+  pytest -q -> 291 test verdi (unit, integrazione, sicurezza, e2e con hub+nodo reali).
+  Il motore simulato e' stato sostituito, solo nei test, da `tests/fake_engine.py`
+  (stessa interfaccia di llama.cpp, misure marcate source="test"): il prodotto non
+  contiene piu' alcun percorso che generi risposte senza un modello GGUF reale.

@@ -1,4 +1,4 @@
-"""Test motore (mock, comandi llama.cpp, engine pack), modello store e misure."""
+"""Test motore (comandi llama.cpp, engine pack), modello store e misure."""
 
 from __future__ import annotations
 
@@ -8,17 +8,17 @@ import pytest
 
 from meshai.engine.base import EngineJobContext
 from meshai.engine.llamacpp import build_hub_command, tensor_split_for_plan
-from meshai.engine.mock import MockEngine
 from meshai.engine.packs import detect_engine, installed_packs, verify_pack
 from meshai.engine.rpc import build_rpc_command
 from meshai.errors import MeshError
 from meshai.metrics import MetricsCollector
 from meshai.models import PlanDecision, StagePlan
-from meshai.models_store import DEMO_MODEL_ID, ModelStore
+from meshai.models_store import ModelStore
+from tests.fake_engine import FakeEngine
 from tests.support import build_gguf, make_manifest, make_model_record
 
 
-# ------------------------------------------------------------------ mock --
+# ------------------------------------------------- motore di test (suite) --
 def _context(model, *, local_id="local-hub") -> EngineJobContext:
     plan = PlanDecision(
         ok=True,
@@ -38,24 +38,24 @@ def _context(model, *, local_id="local-hub") -> EngineJobContext:
     )
 
 
-def test_mock_engine_detect():
-    info = MockEngine().detect()
-    assert info.id == "mock" and info.available is True
-    assert "simulated" in info.source
+def test_fake_engine_detect():
+    info = FakeEngine().detect()
+    assert info.id == "llamacpp" and info.available is True
+    assert info.source == "test"
 
 
 @pytest.mark.asyncio
-async def test_mock_session_streaming():
+async def test_fake_engine_streaming():
     model = make_model_record()
-    session = MockEngine().create_session(_context(model))
+    session = FakeEngine().create_session(_context(model))
     ready = await session.start()
-    assert ready["ready"] is True and ready["source"] == "simulated"
+    assert ready["ready"] is True and ready["source"] == "test"
     chunks = [chunk async for chunk in session.chat([{"role": "user", "content": "ciao"}], {"max_tokens": 8})]
     text = "".join(chunk.text for chunk in chunks)
-    assert text.startswith("Risposta simulata")
+    assert text.startswith("Risposta del motore fittizio")
     final = chunks[-1]
     assert final.done is True
-    assert final.timings["source"] == "simulated"
+    assert final.timings["source"] == "test"
     assert final.timings["tok_s"] is not None
     assert final.usage["completion_tokens"] > 0
     await session.stop()
@@ -63,10 +63,10 @@ async def test_mock_session_streaming():
 
 
 @pytest.mark.asyncio
-async def test_mock_deterministico():
+async def test_fake_engine_deterministico():
     model = make_model_record()
-    first = MockEngine().create_session(_context(model))
-    second = MockEngine().create_session(_context(model))
+    first = FakeEngine().create_session(_context(model))
+    second = FakeEngine().create_session(_context(model))
     messages = [{"role": "user", "content": "stesso prompt"}]
     text1 = "".join([chunk.text async for chunk in first.chat(messages, {"max_tokens": 6})])
     text2 = "".join([chunk.text async for chunk in second.chat(messages, {"max_tokens": 6})])
@@ -110,13 +110,8 @@ def test_tensor_split_somma_uno():
 
 
 # ---------------------------------------------------------- engine pack ---
-def test_engine_auto_senza_pack_e_mock(config):
+def test_engine_senza_pack_non_disponibile(config):
     info = detect_engine(config)
-    assert info.id == "mock" and info.available is True
-
-
-def test_llamacpp_richiesto_senza_pack_non_ripiega(config):
-    info = detect_engine(config, "llamacpp")
     assert info.id == "llamacpp"
     assert info.available is False
     assert info.source == "missing-pack"
@@ -130,9 +125,9 @@ def test_pack_installato_rilevato(config, paths):
     packs = installed_packs(paths.engine_dir)
     assert len(packs) == 1
     assert packs[0]["build_id"] == "build-llamacpp-cpu"
-    config.engine.backend = "auto"
-    info = detect_engine(config, "llamacpp")
+    info = detect_engine(config)
     assert info.id == "llamacpp" and info.available is True
+    assert info.source == "engine-pack"
 
 
 def test_verify_pack_checksum(paths):
@@ -146,13 +141,67 @@ def test_verify_pack_checksum(paths):
 
 
 # --------------------------------------------------------- model store ----
-def test_demo_model_idempotente(config, paths, db):
+def test_purge_simulated_models(config, paths, db):
+    """I record `builtin:simulated` delle versioni precedenti vengono rimossi."""
+    from meshai.db import utcnow_iso
+    from meshai.models import ModelMeta, ModelRecord
+
+    legacy = ModelRecord(
+        id="demo-simulato",
+        name="Demo simulata",
+        path="",
+        bytes=0,
+        sha256=None,
+        quant="Q4_K_M",
+        meta=ModelMeta(source="builtin:simulated"),
+        license="demo",
+        license_accepted=True,
+        source="builtin:simulated",
+        installed_at=utcnow_iso(),
+    )
     store = ModelStore(config, paths, db)
-    first = store.ensure_demo_model()
-    second = store.ensure_demo_model()
-    assert first.id == DEMO_MODEL_ID == second.id
-    assert first.meta.n_layers == 32
-    assert len(store.installed()) == 1
+    store._upsert(legacy)
+    assert [record.id for record in store.installed()] == ["demo-simulato"]
+    assert store.file_ok(store.get("demo-simulato")) is False
+    removed = store.purge_simulated_models()
+    assert removed == 1
+    assert store.installed() == []
+
+
+def test_import_gguf_metadati_architettura_non_llama(tmp_path, config, paths, db):
+    """qwen2/gemma2 usano il prefisso dell'architettura: va letto, non ignorato."""
+    source = build_gguf(
+        tmp_path / "qwen2-test.gguf",
+        architecture="qwen2",
+        n_layers=36,
+        hidden=2048,
+        n_heads=16,
+        n_kv_heads=2,
+        ctx_max=32768,
+    )
+    store = ModelStore(config, paths, db)
+    record = store.import_gguf(source, license_name="test")
+    assert record.meta.architecture == "qwen2"
+    assert record.meta.n_layers == 36
+    assert record.meta.hidden == 2048
+    assert record.meta.n_kv_heads == 2
+    assert record.meta.ctx_max == 32768
+
+
+def test_refresh_metadata_dei_modelli_legacy(tmp_path, config, paths, db):
+    """I record senza n_layers/hidden vengono completati leggendo il GGUF."""
+    from meshai.models import ModelMeta
+
+    source = build_gguf(tmp_path / "gemma2-legacy.gguf", architecture="gemma2", n_layers=42, hidden=3072)
+    store = ModelStore(config, paths, db)
+    legacy = make_model_record("legacy-senza-meta", path=str(source))
+    legacy.meta = ModelMeta(architecture="gemma2", source="gguf:metadata")
+    store._upsert(legacy)
+    refreshed = store.refresh_metadata()
+    assert refreshed == ["legacy-senza-meta"]
+    record = store.get("legacy-senza-meta")
+    assert record.meta.n_layers == 42
+    assert record.meta.hidden == 3072
 
 
 def test_import_gguf_e_sidecar(tmp_path, config, paths, db):

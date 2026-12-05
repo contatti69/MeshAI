@@ -6,8 +6,8 @@ Regole:
   fonte ufficiale; se non e' risolvibile il download viene **rifiutato**
   (`E_CHECKSUM_UNAVAILABLE`), mai accettato senza verifica;
 * l'import locale legge i metadati GGUF reali e genera il sidecar;
-* `demo-simulato` e' un modello fittizio **dichiarato** che rende dimostrabile la
-  pipeline con il motore simulato (nessun file, nessuna inferenza reale).
+* non esistono modelli dimostrativi: ogni modello installato ha un file GGUF reale
+  su disco (il motore simulato e' stato rimosso).
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from .gguf import quant_from_file_type, read_model_meta
 from .models import CatalogEntry, ModelMeta, ModelRecord
 from .paths import Paths, atomic_write_text
 
-DEMO_MODEL_ID = "demo-simulato"
 _CATALOG_FILE = Path(__file__).with_name("catalog") / "models.json"
 
 
@@ -40,7 +39,7 @@ def _hash_file(path: Path, *, chunk: int = 4 * 1024 * 1024) -> str:
 
 
 class ModelStore:
-    def __init__(self, config: Config, paths: Paths, db: Database, *, engine_id: str = "mock") -> None:
+    def __init__(self, config: Config, paths: Paths, db: Database, *, engine_id: str = "llamacpp") -> None:
         self.config = config
         self.paths = paths
         self.db = db
@@ -90,7 +89,7 @@ class ModelStore:
     def file_ok(self, record: ModelRecord) -> bool:
         path = self.model_path(record)
         if path is None:
-            return record.source == "builtin:simulated"
+            return False
         return path.is_file()
 
     # -- licenza --------------------------------------------------------------
@@ -273,7 +272,7 @@ class ModelStore:
     def verify(self, model_id: str) -> dict[str, Any]:
         record = self.get(model_id)
         if not record.path:
-            return {"model_id": model_id, "ok": False, "reason": "modello simulato: nessun file"}
+            return {"model_id": model_id, "ok": False, "reason": "nessun file GGUF associato al modello"}
         path = Path(record.path)
         if not path.is_file():
             return {"model_id": model_id, "ok": False, "reason": f"file mancante: {path}"}
@@ -288,37 +287,51 @@ class ModelStore:
             "reason": None if ok else "sha256 diverso: il file e' corrotto o modificato",
         }
 
-    # -- demo simulata --------------------------------------------------------
-    def ensure_demo_model(self) -> ModelRecord:
-        row = self.db.query_one("SELECT * FROM models WHERE id=?", (DEMO_MODEL_ID,))
-        if row is not None:
-            return self._row_to_record(row)
-        record = ModelRecord(
-            id=DEMO_MODEL_ID,
-            name="Demo simulata (motore mock)",
-            path="",
-            bytes=2_400_000_000,
-            sha256=None,
-            quant="Q4_K_M",
-            meta=ModelMeta(
-                n_layers=32,
-                hidden=4096,
-                n_heads=32,
-                n_kv_heads=8,
-                ctx_max=8192,
-                vocab=32000,
-                architecture="llama",
-                file_type=15,
-                chat_template=True,
-                source="builtin:simulated",
-            ),
-            license="demo (nessun modello reale)",
-            license_accepted=True,
-            source="builtin:simulated",
-        )
-        self._upsert(record)
-        self.db.add_event("model_demo_created", {"model_id": DEMO_MODEL_ID})
-        return record
+    # -- metadati -------------------------------------------------------------
+    def refresh_metadata(self) -> list[str]:
+        """Rilegge i metadati GGUF dei modelli installati che non li dichiarano.
+
+        I cataloghi con architetture diverse da `llama` (qwen2, gemma2, ...)
+        venivano importati senza `block_count`/`embedding_length`: senza questi
+        campi il planner rifiuta il job. L'operazione e' idempotente e non
+        inventa nulla: aggiorna solo i record il cui file GGUF e' leggibile.
+        """
+        refreshed: list[str] = []
+        for record in self.installed():
+            if record.meta.n_layers is not None and record.meta.hidden is not None:
+                continue
+            path = self.model_path(record)
+            if path is None or not path.is_file():
+                continue
+            try:
+                meta, _ = read_model_meta(path, strict=False)
+            except MeshError:
+                continue
+            if meta.n_layers is None and meta.hidden is None:
+                continue
+            record.meta = meta
+            self._upsert(record)
+            refreshed.append(record.id)
+        if refreshed:
+            self.db.add_event("model_meta_refreshed", {"model_ids": refreshed})
+        return refreshed
+
+    # -- pulizia delle versioni precedenti ------------------------------------
+    def purge_simulated_models(self) -> int:
+        """Rimuove i modelli fittizi dei DB creati dalle versioni con motore mock.
+
+        Il motore simulato e' stato rimosso: un record `demo-simulato` senza file
+        GGUF non deve restare nell'elenco (resterebbe selezionabile ma non
+        eseguibile). Operazione idempotente, eseguita a ogni avvio dell'hub.
+        """
+        rows = self.db.query("SELECT id FROM models WHERE source=?", ("builtin:simulated",))
+        for row in rows:
+            self.db.execute("DELETE FROM models WHERE id=?", (row["id"],))
+        if rows:
+            self.db.add_event(
+                "model_demo_purged", {"model_ids": [row["id"] for row in rows]}
+            )
+        return len(rows)
 
     # -- helper ---------------------------------------------------------------
     def _upsert(self, record: ModelRecord) -> None:

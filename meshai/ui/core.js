@@ -34,7 +34,6 @@ export const state = {
     tools: true,
     info: null,
     toolsCatalog: [],
-    simulated: false,
   },
   lang: localStorage.getItem("meshai.lang") || "it",
   theme: localStorage.getItem("meshai.theme") || "auto",

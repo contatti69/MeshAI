@@ -279,7 +279,10 @@ plane rifiuta payload oltre il limite e `job_id` sconosciuti (`E_JOB_STATE`,
 ```
 
 Ogni numero ha una `source` (`measured`, `nvml`, `psutil`, `gguf:metadata`,
-`engine-pack`, `simulated`, `unknown`). Valori non disponibili → `null`, mai `0`.
+`estimate`, `engine-pack`, `missing-pack`, `unknown`). Valori non disponibili →
+`null`, mai `0`. `engine.source = "missing-pack"` significa che l'engine pack
+llama.cpp non è installato: `available` è `false` e i job rispondono
+`E_BACKEND_UNAVAILABLE` (non esiste un motore simulato che produca risposte).
 `sovereignty = "closed"` esclude il nodo dai job (`E_SOVEREIGNTY`).
 
 ## 8. Data plane: llama.cpp RPC

@@ -102,8 +102,6 @@ class MetricsCollector:
             )
         if summary["ttft_ms"] is None:
             summary["notes"].append("TTFT non disponibile per questo job")
-        simulated = any(source == "simulated" for source in summary["sources"].values())
-        summary["simulated"] = simulated
         return summary
 
     def aggregates(self, hours: int = 24) -> dict[str, Any]:

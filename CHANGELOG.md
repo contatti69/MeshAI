@@ -8,15 +8,115 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 > verificato** da ciò che è **pianificato**. Una voce nella sezione «Pianificato»
 > **non** è una funzione disponibile.
 >
-> Snapshot verificato il **2026-12-05 (release 0.3.0)**: nella package `meshai`
+> Snapshot verificato il **2026-12-05 (release 0.4.0)**: nella package `meshai`
 > sono presenti **53 moduli** (dominio, hub, API `/v1` e `/api`, control plane,
 > agente nodo, CLI, motori, piattaforma, rete locale, scansione LAN, rete di
 > disponibilità, release/aggiornamenti, scorciatoie desktop, repository GGUF,
 > profili di piattaforma e chat agentica), la GUI con **11 pagine**, la cartella
-> `tests/` con **290 test verdi**, `meshai/__main__.py`, `packaging/` e i
+> `tests/` con **293 test verdi**, `meshai/__main__.py`, `packaging/` e i
 > workflow CI.
-> **Non** sono stati eseguiti: spike M2, build PyInstaller, matrice T1–T6,
-> federazione.
+> **Eseguita e verificata** la build PyInstaller **one-file** dell'eseguibile
+> unico (`dist/MeshAI.exe`: avvio, GUI, `/api/status`, motore attivo). **Non**
+> sono stati eseguiti: spike M2 come definita (cross-OS), build one-folder hub/nodo
+> in questo ambiente, installer Inno Setup, pacchetti `.deb`/`.dmg`/AppImage,
+> matrice T1–T6, federazione. Le voci delle release qui sotto restano la
+> fotografia del periodo in cui sono state pubblicate.
+
+---
+
+## [0.4.0] — 2026-12-05
+
+**Release a due varianti: accanto alla versione auto installante (wheel
+pubblicata dall'hub e applicata dai nodi in LAN) c'è ora la versione manuale con
+un solo eseguibile che contiene tutto (Python, dipendenze, GUI), da copiare e
+avviare senza installare nulla. Insieme: motore simulato rimosso, parsing GGUF
+delle architetture non `llama` corretto, inferenza reale verificata in
+single-node.**
+
+- **Nuova variante manuale della release — eseguibile unico "tutto compreso"**
+  (`packaging/pyinstaller/portable.spec`, `scripts/build_all.ps1`,
+  `scripts/build_all.sh`, `packaging/README.md`): `portable.spec` produce
+  **un solo file** (`MeshAI.exe` su Windows, `MeshAI` altrove) con interprete
+  Python, dipendenze, GUI e manifest di catalogo/engine inclusi; non servono
+  Python installato né cartelle `_internal` né amministratore. L'eseguibile è
+  **polimorfo**: senza argomenti avvia l'hub e apre la GUI, con `node` avvia il
+  nodo, con un sottocomando esegue la CLI (`version`, `diag`, `models`,
+  `release`, `install`, …). La build produce
+  `dist/MeshAI-<ver>-<piattaforma>-standalone[.exe]` e aggiorna `SHA256SUMS`.
+  Nella variante manuale `console=True` (i log sono nella finestra; chiuderla
+  ferma MeshAI); l'installer della variante auto installante resta senza console
+  (cap. 14.2). I modelli GGUF e l'engine pack restano **fuori** dal pacchetto
+  (cap. 15.1): si scaricano al primo avvio con verifica `sha256`.
+- **Verifica della variante manuale su questa macchina**: `MeshAI.exe version` →
+  `MeshAI 0.4.0 (protocollo 1)`; hub avviato da `dist/MeshAI.exe start` su una
+  home isolata → GUI servita (`GET /` 200, `app.js` 200), `/api/status`
+  `role=hub`, engine pack `b12977-win-x64-vulkan` installato e attivo, nessun
+  processo orfano. Avvio a freddo ~5 s (estrazione one-file), a caldo ~3 s.
+- **Rilascio a due artefatti nella stessa release** (`updates.py`, `hub.py`,
+  `api/internal.py`, `cli/main.py`): il manifest della release registra anche la
+  variante manuale (`manual_name`, `manual_sha256`, `manual_size_bytes`,
+  `manual_kind`). `meshai release publish <ver> --artifact <wheel> --manual
+  <eseguibile>` (o `manual_path` su `POST /api/releases/publish`) copia e
+  verifica entrambi gli artefatti; la copia locale sul PC
+  (`release-copies/<versione>/` e `latest/`) e `SHA256SUMS.txt` contengono
+  entrambe le varianti. La variante manuale **non** entra nell'aggiornamento
+  automatico dei nodi: per il canale LAN resta la wheel.
+- **Artefatti della 0.4.0**: `meshai-0.4.0-py3-none-any.whl` +
+  `meshai-0.4.0.tar.gz` (auto installante) e
+  `MeshAI-0.4.0-windows-x64-standalone.exe` (installazione manuale, nessun
+  Python).
+
+**Motore: il simulato è stato rimosso — MeshAI usa solo `llama.cpp` da un engine
+pack verificato, corregge il parsing dei metadati GGUF delle architetture non
+`llama` e dichiara l'inferenza reale verificata su questa macchina.**
+
+- **Rimosso il motore simulato** (`meshai/engine/mock.py` non esiste più):
+  l'unico backend di inferenza è **sempre** `llamacpp` da un engine pack
+  verificato. Senza pack il motore è `llamacpp` con `available=false` e
+  `source="missing-pack"`: i job falliscono con `E_BACKEND_UNAVAILABLE` e
+  Home/Diagnosi mostrano il rimedio, **senza alcun ripiego silenzioso su
+  risposte simulate**. All'avvio l'hub scarica, verifica con `sha256` e attiva
+  da solo il pack pinnato per la piattaforma (`engine.auto_install`).
+- **ROTTURA (breaking)**: `engine.backend = "mock"` non è più un valore valido e
+  viene **migrato a `"auto"`** all'avvio; i valori ammessi sono solo `auto` e
+  `llamacpp`. Chi aveva il vecchio valore non deve fare nulla: la migrazione è
+  automatica e idempotente.
+- **Rimosso il modello fittizio `demo-simulato`** (`ModelStore.purge_simulated_models`):
+  all'avvio dell'hub le righe legacy con `source="builtin:simulated"` vengono
+  eliminate (evento `model_demo_purged`). Non esiste più un modello
+  implicito/demo: se non c'è nulla di installato, `_resolve_model` risponde
+  `E_MODEL_NOT_FOUND` invece di usare un modello di riempimento.
+- **Avvio esplicito sul motore**: l'hub logga all'avvio `motore rilevato
+  all'avvio`, poi (manutenzione in background) `motore: manutenzione all'avvio`,
+  `motore llama.cpp attivo all'avvio` oppure `motore llama.cpp non disponibile
+  all'avvio`; `meshai start` stampa la riga del motore; `/api/status` →
+  `engine_install` ora include `checked_at` (ora dell'ultimo controllo
+  aggiornamenti); la GUI mostra in Home l'avviso verde «llama.cpp <build>
+  attivo» e nella barra il badge `LLAMA.CPP · <build>` /
+  `LLAMA.CPP DA INSTALLARE` / `LLAMA.CPP INSTALLAZIONE <n>%`.
+- **Corretto il parsing dei metadati GGUF per le architetture non `llama`**
+  (`gguf.py`): i modelli `qwen2`, `gemma2`, `phi3`, … usano il prefisso della
+  propria architettura (`qwen2.block_count`, `qwen2.embedding_length`, …) e
+  prima venivano letti solo `llama.*`/`general.*`: un Qwen/Gemma importato
+  restava con `n_layers=null` e il planner rifiutava il job con
+  `E_MODEL_META_MISSING`. Ora si prova prima il prefisso dell'architettura
+  dichiarata in `general.architecture`, poi `llama.*` e `general.*`; all'avvio
+  `ModelStore.refresh_metadata()` rilegge i metadati dei modelli installati che
+  non li dichiarano (idempotente, non inventa valori).
+- **Verifica live su questa macchina** (Windows, GTX 1060 6 GB, pack Vulkan
+  `b12977`): inferenza reale con Qwen2.5-3B-Instruct Q4_K_M → **48 tok/s
+  misurati** (`source=measured`), streaming SSE, stop del job e report
+  funzionanti, **nessun processo `llama-server` orfano**. Restano non eseguiti il
+  PP tra due macchine e la matrice T1–T6.
+- **Smoke E2E a due modalità** (`scripts/smoke_local.py`): la modalità **default**
+  gira senza motore e verifica che non ci siano modelli impliciti
+  (`E_MODEL_NOT_FOUND`) né risposte simulate e che il motore sia dichiarato non
+  disponibile; la modalità **`--live`** usa engine pack e GGUF reali ed esegue
+  job + chat + stop + report controllando che non restino processi orfani. Il test
+  e2e esegue la modalità default.
+- **Limiti dichiarati**: il PP distribuito non è mai stato eseguito con pesi
+  reali; l'unico valore misurato è quello single-node e non è una baseline per
+  il distribuito; le stime tok/s restano `source="estimate"`.
 
 ---
 

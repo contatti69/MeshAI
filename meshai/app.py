@@ -85,6 +85,23 @@ async def _serve(
     port: int | None = None,
 ) -> None:
     services = build_hub(config, paths)
+    # il motore e' il cuore dell'app: anche quando il pack viene installato da
+    # solo all'avvio (in background) la console dichiara l'esito, oltre al
+    # progresso visibile nella Home e alle righe di log strutturate
+    if services.engine_installer is not None:
+
+        def _announce_engine_installed() -> None:
+            info = services.refresh_engine_backend()
+            build = info.build_id or info.version or ""
+            if info.available:
+                print(f"motore: llama.cpp {build} installato e attivo".rstrip())
+            else:
+                print(
+                    "motore: installazione terminata ma il pack non e' eseguibile "
+                    "(vedi Diagnosi)"
+                )
+
+        services.engine_installer.on_installed = _announce_engine_installed
     gui_app = create_hub_app(services)
     control_app = create_control_app(services)
     gui_server = uvicorn.Server(
@@ -126,6 +143,20 @@ async def _serve(
         )
     if open_browser:
         asyncio.get_running_loop().call_later(0.8, webbrowser.open, url)
+    engine = services.engine_info
+    install_state = (services.engine_install_summary().get("state") or {}).get("state")
+    if engine.available:
+        print(f"motore: llama.cpp {engine.build_id or engine.version or ''} attivo".rstrip())
+    elif config.engine.auto_install:
+        print(
+            "motore: llama.cpp non ancora installato — il pacchetto verificato viene "
+            "scaricato e attivato all'avvio (progresso nella Home della GUI)"
+        )
+    else:
+        print(
+            "motore: llama.cpp non ancora installato — la installazione automatica "
+            "e' disattivata: usa Home > Installa motore"
+        )
     logger.info(
         "hub avviato",
         extra={
@@ -133,7 +164,10 @@ async def _serve(
             "detail": {
                 "url": url,
                 "control": f"{control_host}:{config.network.control_port}",
-                "engine": services.engine_info.id,
+                "engine": engine.id,
+                "engine_build": engine.build_id,
+                "engine_available": engine.available,
+                "engine_install_state": install_state,
                 "mode": services.mode(),
             },
         },

@@ -2,15 +2,20 @@
 
 **Versione**: 0.2.5 · **Snapshot del codice**: 2026-12-05
 
-> Stato: **Parte I (Core LAN): M0–M8 implementati e coperti da test, salvo spike
-> M2 e build M8**. Esistono librerie di dominio, hub HTTP (`/v1`, `/api`,
-> `/cp`), server del nodo, watchdog, servizi di piattaforma, CLI, script/CI,
-> packaging e una GUI con 10 pagine verificata in browser headless. La suite ha
-> **248 test verdi** (164 unit, 59 integrazione, 21 sicurezza, 4 e2e).
+> Stato: **Parte I (Core LAN): M0–M8 implementati e coperti da test, salvo la
+> matrice cross-OS della spike M2 e la build M8**. Esistono librerie di dominio,
+> hub HTTP (`/v1`, `/api`, `/cp`), server del nodo, watchdog, servizi di
+> piattaforma, CLI, script/CI, packaging e una GUI con 10 pagine verificata in
+> browser headless. La suite ha **248 test verdi** (164 unit, 59 integrazione, 21
+> sicurezza, 4 e2e).
 > **Mancano o non sono eseguiti**: `scheduler.py` (quote/priorità), tray, TLS,
-> TP/replica, **verifica su hardware reale** (spike M2, matrice T1–T6) e **build
-> dei pacchetti**. Il repository è in scrittura attiva: qui vale lo snapshot del
-> 2026-12-04.
+> TP/replica, **matrice T1–T6 su due macchine** e **build dei pacchetti**.
+> L'inferenza reale è stata eseguita **in single-node** (llama.cpp da engine pack,
+> 48 tok/s misurati); il PP tra due macchine no. Il repository è in scrittura
+> attiva: qui vale lo snapshot del 2026-12-04.
+> Il motore è **solo llama.cpp da un engine pack verificato**: senza pack
+> `available=false`, `source="missing-pack"` e job falliti con
+> `E_BACKEND_UNAVAILABLE` (nessun motore simulato, nessun modello demo).
 > Per ogni componente la tabella indica lo stato reale; «pianificato» significa
 > che il file non esiste.
 
@@ -22,7 +27,7 @@
 ┌─────────────────────────────── HUB (una macchina) ───────────────────────────────┐
 │  GUI locale (http://127.0.0.1:8788)   ·   API OpenAI (/v1)   ·   API interna (/api)│
 │  JobManager · Planner · Registry · Pairing · ModelStore · Metrics · Report · DB   │
-│  Engine launcher (llama.cpp con --rpc)   ·   motore mock simulato (fallback)       │
+│  Engine launcher (llama.cpp con --rpc)   ·   nessun motore di riserva (solo pack)  │
 └─────────┬───────────────────────────────────────────────┬─────────────────────────┘
           │ control plane (HTTP/JSON + PSK Bearer)         │ data plane (ggml RPC 50052+)
           ▼                                                ▼
@@ -65,7 +70,7 @@ non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
 | Release/aggiornamenti | `updates.py` | manifest+sha256 in LAN, staging nodi, apply wheel | presente |
 | Icona desktop | `platform/shortcuts.py` | `.ico` generata, `.lnk`/`.desktop`/`.command`, Startup | presente |
 | Logging | `logging_setup.py` | JSON lines + redazione | presente |
-| Motori | `engine/base.py`, `mock.py`, `llamacpp.py`, `rpc.py`, `packs.py` | interfacce, motore simulato, launcher, supervisore RPC, pack | presente |
+| Motori | `engine/base.py`, `llamacpp.py`, `rpc.py`, `packs.py`, `installer.py` | interfacce, unico backend llama.cpp, launcher, supervisore RPC, pack e installazione: senza pack `available=false`, `source="missing-pack"` | presente |
 | Piattaforma | `platform/__init__.py`, `services.py` | spawn, kill dell'albero, bind, browser, IP privato, servizi di sistema | presente |
 | Avvio app | `app.py` | due server uvicorn sullo stesso loop: GUI/API `127.0.0.1:8788` e control plane `:8789`; rifiuta un secondo hub e apre il browser su quello vivo | presente |
 | Servizi hub | `hub.py` | costruzione di DB, registry, `PairingManager`, `ModelStore`, `JobManager`, `MetricsCollector`, watchdog | presente |
@@ -74,9 +79,9 @@ non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
 | Watchdog | `watchdog.py` | heartbeat scaduto, degrado, cleanup | presente |
 | CLI | `cli/main.py` | comandi §10.2; `python -m meshai` via `__main__.py` | presente |
 | GUI | `ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, `ui/i18n/*.json` | interfaccia locale con 10 pagine (Home/pairing, nodi, rete, modelli, chat, job, misure, impostazioni, diagnosi, federazione), i18n it/en, asset locali; verificata in browser headless | presente e verificata |
-| Test | `tests/unit`, `tests/integration`, `tests/security`, `tests/e2e` | 248 test: 164 unit, 59 integrazione, 21 sicurezza, 4 e2e (incluso lo smoke reale con auto-auth locale) | presenti e verdi |
+| Test | `tests/unit`, `tests/integration`, `tests/security`, `tests/e2e` | 293 test: 194 unit, 66 integrazione, 21 sicurezza, 4 e2e, 8 failover (incluso lo smoke reale con auto-auth locale) | presenti e verdi |
 | Script | `scripts/smoke_local.py`, `soak.py`, `release_check.py`, `build_all.*` | smoke E2E, soak, controlli di release, build | presenti |
-| Packaging | `packaging/` | PyInstaller hub/node, Inno Setup, portable, Linux (desktop/systemd/AppImage/deb), macOS (plist/DMG) | presente; **nessuna build eseguita** |
+| Packaging | `packaging/` | PyInstaller hub/node + **portable.spec (one-file, variante manuale)**, Inno Setup, portable, Linux (desktop/systemd/AppImage/deb), macOS (plist/DMG) | presente; **eseguibile unico costruito e verificato** qui |
 | CI | `.github/workflows/ci.yml`, `e2e.yml`, `release.yml` | matrix 3 OS, E2E notturno, release su tag | definita; **non eseguita su runner** |
 | Ammissione/coda | `scheduler.py` | quote, priorità, preemption | **pianificato** (M9): la sezione `[sharing]` esiste ma non è applicata |
 
@@ -175,7 +180,7 @@ La procedura dipende dalla **provenienza** del client, decisa in `localnet.py`
   fuori LAN è obbligatorio `"tunnel"` (`require_tunnel_off_lan = true`).
   Disallineamento → `E_RPC_POLICY`; build diverse → `E_BUILD_MISMATCH`.
 
-### 4.4 Richiesta chat (implementata; backend reale non eseguito)
+### 4.4 Richiesta chat (implementata; verificata in single-node)
 
 ```text
 client (GUI o /v1) → hub API → tokenizer hub → llama-server (stage 0)
@@ -183,9 +188,13 @@ client (GUI o /v1) → hub API → tokenizer hub → llama-server (stage 0)
    → SSE delta → client        (metriche per stage dal launcher)
 ```
 
-Il percorso è implementato per `llamacpp` e per il motore `mock`; la suite lo
-verifica con il mock e con nodi finti. La catena con `llama-server`/`rpc-server`
-reali non è mai stata eseguita (spike M2 non fatta).
+Il percorso è implementato solo per `llamacpp`: la suite lo esercita con nodi
+finti e un motore iniettato (`tests/fake_engine.py`), perché il prodotto non ha
+un motore simulato. La catena con `llama-server` reale è stata eseguita **in
+single-node** su questa macchina (pack Vulkan `b12977`, Qwen2.5-3B-Instruct
+Q4_K_M: 48 tok/s `measured`, SSE, stop, report, nessun orfano); la catena con
+`rpc-server` tra due macchine **non** è mai stata eseguita (spike M2 non fatta).
+Senza engine pack il job fallisce con `E_BACKEND_UNAVAILABLE`.
 
 ## 5. Processi, lease e pulizia
 
@@ -219,8 +228,9 @@ reali non è mai stata eseguita (spike M2 non fatta).
 
 Regole: migrazioni idempotenti (`MIGRATIONS`), WAL, `busy_timeout`, indici su
 stato/data/job, retention configurabile (`keep_jobs_days`, `keep_logs_days`),
-provenienza sempre esplicita via colonna `source` (`measured`, `simulated`,
-`gguf:metadata`, `heuristic`).
+provenienza sempre esplicita via colonna `source` (`measured`, `estimate`,
+`gguf:metadata`, `heuristic`). Le misure `measured` esistono solo con un motore
+reale: non c'è una sorgente «simulata».
 
 ### 6.2 File
 
@@ -288,6 +298,11 @@ Regole:
 
 - `n_layers`, `hidden`, `n_heads`, `n_kv_heads`, `ctx_max` **letti** dal GGUF
   (`gguf.py`); se mancano → `E_MODEL_META_MISSING` (422), nessun valore inventato.
+  Le chiavi usano il prefisso dell'architettura dichiarata in
+  `general.architecture` (`qwen2.block_count`, `gemma2.embedding_length`, …), con
+  ripiego su `llama.*`/`general.*`: senza questo, i modelli non-`llama`
+  importati restavano con `n_layers=null` e il planner rifiutava il job.
+  All'avvio `ModelStore.refresh_metadata()` rilegge i metadati mancanti.
 - Se un nodo non dichiara la memoria libera → stima «non dichiarata»
   (`E_CAPACITY_UNKNOWN`), non zero.
 - Margine VRAM configurabile (`margin_vram = 0.15`), overhead
@@ -310,16 +325,21 @@ Degrado (`jobs.handle_node_lost`), sempre visibile:
 - `EngineBackend` (detect, create_session) e `EngineSession` (start, chat, stop,
   metrics, health); `EngineJobContext` porta piano, modello, nodi, endpoint RPC,
   timeout. `Chunk` è l'unità di streaming con `usage`/`timings`.
-- `get_engine`: con `backend = "auto"` usa il primo engine pack **verificato**;
-  se non ce n'è uno usa il **motore `mock`** simulato. Con
-  `backend = "llamacpp"` esplicito **non** ripiega in silenzio: il job fallisce
-  con `E_BACKEND_UNAVAILABLE` e la Diagnosi spiega il rimedio.
-- `mock.py`: risposte deterministiche, misure `source="simulated"`, avviso
-  «motore simulato» in UI. Non è una misura di prestazioni.
+- `get_engine`: restituisce **sempre** `LlamaCppEngine`. Con `backend = "auto"`
+  usa il primo engine pack **verificato** installato (e all'avvio l'hub lo
+  installa da solo, `engine/installer.py`); con `backend = "llamacpp"` chiede lo
+  stesso motore. Se il pack manca **non** c'è alcun ripiego: `detect()` dichiara
+  `available=false`, `source="missing-pack"` e il job fallisce con
+  `E_BACKEND_UNAVAILABLE` (la Diagnosi spiega il rimedio).
+- Il **motore simulato non esiste più** (`engine/mock.py` è stato rimosso): non
+  ci sono risposte di riempimento né misure `source="simulated"`. Nei test il
+  doppio `tests/fake_engine.py` implementa lo stesso contratto solo dentro la
+  suite.
 - `llamacpp.py`: costruzione dei comandi (`build_hub_command`,
   `tensor_split_for_plan`), parsing delle metriche, tail dei log.
 - `rpc.py`: `RpcSupervisor` avvia/ferma `rpc-server` per stage con device.
-- `packs.py`: manifest degli engine pack, verifica `sha256`, `detect_engine`.
+- `packs.py`: manifest degli engine pack, verifica `sha256`, `detect_engine`
+  (`engine-pack` oppure `missing-pack`).
 
 ## 10. Configurazione (`config.py`)
 
@@ -329,7 +349,7 @@ Sezioni e default principali:
 |---|---|
 | `[app]` | `language="it"`, `theme="auto"`, `autostart=false`, `tray=true`, `open_browser=true`, `onboarding_done=false` |
 | `[network]` | `gui_host="127.0.0.1"`, `gui_port=8788`, `control_host="lan"`, `control_port=8789`, `node_host="lan"`, `node_port=8790`, `rpc_transport="clear"`, `require_tunnel_off_lan=true`, `mdns=false`, `tls=false`, `rpc_base_port=50052`, `rpc_port_count=48`, `api_key=""`, `heartbeat_interval_s=5`, `node_timeout_s=15`, `prepare_timeout_s=180` |
-| `[engine]` | `backend="auto"` (`auto`/`llamacpp`/`mock`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600`, `auto_install=true`, `update_check=true`, `channel="pinned"`, `variant="auto"`, `install_timeout_s=900` |
+| `[engine]` | `backend="auto"` (solo `auto`/`llamacpp`; un vecchio `"mock"` viene migrato a `"auto"`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600`, `auto_install=true`, `update_check=true`, `channel="pinned"`, `variant="auto"`, `install_timeout_s=900` |
 | `[storage]` | `models_dir=""`, `keep_jobs_days=30`, `keep_logs_days=14`, `max_download_mbps=0`, `max_gb=0`, `confirmed=false` |
 | `[repositories]` | `enabled=true`, `refresh_hours=24`, `refresh_on_start=true`, `limit_per_source=12`, `max_model_gb=30`, `sources=[]`, `timeout_s=15` |
 | `[pairing]` | `auto_local=true`, `code_ttl_s=300`, `max_attempts=5`, `require_approval_remote=true`, `extra_local_cidrs=[]` |
@@ -344,8 +364,9 @@ ripristina i default. Nessun segreto nel file.
 
 - Interfacce esplicite: `EngineBackend`, `EngineSession`, `Planner` (`plan()`),
   `Database`, `NodeRegistry`, `JobManager`, `MetricsCollector`, `ModelStore`.
-- Tutto testabile con nodi finti in-process o motore `mock`, senza GPU; le
-  misure simulate sono dichiarate e non valgono come prova di prestazioni.
+- Tutto testabile con nodi finti in-process e un motore iniettato
+  (`tests/fake_engine.py`), senza GPU; il prodotto non ha un motore di riserva,
+  quindi le misure vere richiedono un engine pack installato e sono `measured`.
 - Config validata; valori assenti come `null` dichiarato (`E_CAPACITY_UNKNOWN`),
   mai zero inventato.
 - Errori tipizzati con `code` + `remediation`, mostrati da UI/CLI.
@@ -408,6 +429,23 @@ avvio automatico e icona, `meshai uninstall` li rimuove senza toccare i dati.
   e alimentano la Home.
 - `repos_maintenance()` → `RepoCatalog.refresh()` se `refresh_on_start` o cache
   scaduta; le righe finiscono in `repo_models`/`repo_sources` (schema DB 2).
+
+**Il motore è visibile all'avvio**, non dedotto dopo: alla costruzione dei
+servizi `hub.py` scrive nel log `motore rilevato all'avvio` (engine, build,
+`available`, `source`); `engine_maintenance()` apre con `motore: manutenzione
+all'avvio` e chiude con `motore llama.cpp attivo all'avvio` oppure `motore
+llama.cpp non disponibile all'avvio: i job non partono`. `meshai start` stampa la
+riga del motore (`motore: llama.cpp <build> attivo`, altrimenti l'avviso di
+installazione in corso). In `/api/status` → `engine_install` c'è ora
+`checked_at` (ora dell'ultimo controllo aggiornamenti). La GUI mostra in Home
+l'avviso verde «llama.cpp <build> attivo» (o il riquadro «Motore llama.cpp non
+installato» con il pulsante Installa) e nella barra il badge `LLAMA.CPP · <build>`
+/ `LLAMA.CPP DA INSTALLARE` / `LLAMA.CPP INSTALLAZIONE <n>%`.
+
+**All'avvio l'hub ripulisce anche i dati legacy**: `ModelStore.purge_simulated_models()`
+elimina i record `source="builtin:simulated"` creati dalle versioni con motore
+simulato e `ModelStore.refresh_metadata()` rilegge i metadati GGUF dei modelli
+installati che non li dichiarano (entrambe idempotenti, best effort).
 
 **Repository GGUF (`repocatalog.py`, `catalog/repos.json`)** — per ogni sorgente
 l'API HF `/api/models?author=…&filter=gguf` elenca i repository e

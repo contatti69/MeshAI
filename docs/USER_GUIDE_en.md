@@ -7,11 +7,14 @@
 > tests**. You can start MeshAI from source, authenticate a second PC on the LAN
 > without a code, create a job and use chat.
 >
-> ⚠️ **What is not verified yet.** The M2 spike on real hardware has not been
-> run: without an installed **engine pack** the engine is `mock` (simulated,
-> `source=simulated`) and chat answers with the `demo-simulato` model. No real
-> tok/s is promised. Federation (Part II) is not implemented and the T1–T6
-> two-machine matrix has not been executed.
+> ⚠️ **What is not verified yet.** The **T1–T6 two-machine matrix** has not been
+> executed: real inference was verified **single-node** on this machine
+> (`llama.cpp` with a verified engine pack and a real GGUF: 48 tok/s measured),
+> pipeline parallel across two PCs was not. The engine is **`llama.cpp` only**:
+> without an installed **engine pack** it is **unavailable**
+> (`source="missing-pack"`), jobs fail with `E_BACKEND_UNAVAILABLE` and
+> Home/Diagnostics explain the remedy — **there are no simulated answers and no
+> demo model**. Federation (Part II) is not implemented.
 > Current state: [`../README.md`](../README.md) → "Project status".
 
 ---
@@ -80,22 +83,29 @@ produced or signed** in this environment.
    ```
 
 2. the browser opens `http://127.0.0.1:8788/`;
-3. Home shows the hub status, a "simulated engine active" warning when relevant,
-   **"Automatic authentication is on"** (nodes on the same PC or LAN authenticate
-   themselves, with no code), an **8-digit pairing code** with QR **only for
-   remote connections**, plus the guided 4 steps:
+3. Home shows the hub status, the **engine state** (green notice "llama.cpp
+   <build> active", or "llama.cpp engine not installed" with the *Install engine*
+   button), **"Automatic authentication is on"** (nodes on the same PC or LAN
+   authenticate themselves, with no code), an **8-digit pairing code** with QR
+   **only for remote connections**, plus the guided 4 steps:
    *Connect your computers → Choose a model → Chat → Diagnostics*.
+
+On every page the engine badge shows the state at a glance: `LLAMA.CPP · <build>`
+(active), `LLAMA.CPP NOT INSTALLED` (no pack) or `LLAMA.CPP INSTALLING <n>%`
+(download in progress). `meshai start` also prints the engine line at startup and
+the hub writes it to the log.
 
 Useful options: `--port 8788`, `--no-browser`, `--home <folder>`.
 The GUI listens on `127.0.0.1` **only**: it is not reachable from other PCs and
 must not be exposed on the LAN. To use it from another device, use your own VPN
 or your own reverse proxy.
 
-Verified Home example (screenshot in [`evidence/home.png`](evidence/home.png)):
+Home example with the engine active (screenshot in
+[`evidence/home_engine_active_2026-12-05.png`](evidence/home_engine_active_2026-12-05.png)):
 
 ```text
-MeshAI 0.2.5 · hub running
-Warning: simulated engine active (no real model)
+MeshAI · hub running
+engine: llama.cpp b12977 active
 1. Connect your computers → locally: automatic authentication
                              (code only for remote connections)
 2. Choose a model      → Installed models: 1
@@ -175,9 +185,15 @@ does not fit is exactly where MeshAI helps: the planner proposes a distributed
 topology.
 
 **Honest note**: without a verified **engine pack** (`llama-server`/`rpc-server`
-binaries) in the `engine/` folder, MeshAI uses the `mock` engine and the
-`demo-simulato` model. You can download and import GGUF files, but real inference
-requires the engine pack; until then all metrics are simulated.
+binaries) the engine is **unavailable** (`source="missing-pack"`) and jobs fail
+with `E_BACKEND_UNAVAILABLE`. At startup the hub downloads, verifies with
+`sha256` and activates on its own the pack pinned for your platform; you can also
+press *Install engine* on Home. **There are no simulated answers and no demo
+model** to wait it out: you can download and import GGUF files, but real
+inference requires the engine. Models with architectures other than `llama`
+(Qwen, Gemma, Phi…) store metadata under their own architecture prefix and are
+re-read at startup if they were imported by an older version; without that the
+planner refused the job with `E_MODEL_META_MISSING`.
 
 ## 7. Chat
 
@@ -187,14 +203,14 @@ requires the engine pack; until then all metrics are simulated.
 4. the header shows **which topology** you are running on (single or PP, how
    many stages) and a link to the job details.
 
-Chat uses the same engine as the API: if chat answers, `/v1` works too. With the
-mock engine the answer is deterministic and marked `source=simulated`: it proves
-the flow, not model quality.
+Chat uses the same engine as the API: if chat answers, `/v1` works too. If the
+engine is not installed the chat stops with `E_BACKEND_UNAVAILABLE` and
+Home/Diagnostics explain the remedy: MeshAI never invents an answer.
 
-From a terminal:
+From a terminal (the id is the one shown by `meshai models list`):
 
 ```powershell
-meshai chat --model demo-simulato "Explain MeshAI in two sentences." --stream
+meshai chat --model <model-id> "Explain MeshAI in two sentences." --stream
 ```
 
 ## 8. Jobs and monitoring
@@ -229,9 +245,12 @@ meshai jobs stop <job-id>
   number;
 - unmeasurable values stay `null` with a reason.
 
-With the `mock` engine every metric is `source=simulated`: useful to verify the
-pipeline, **not** performance. Remember: no speedup is guaranteed. Pipeline
-parallel across two slow PCs on Wi-Fi can be slower than single-node.
+With a real engine and a GGUF model metrics are `source=measured`: on this
+machine, single-node with Qwen2.5-3B-Instruct Q4_K_M, **48 tok/s** were measured.
+If the engine is missing or a value cannot be measured it stays `null`, never
+invented. Remember: no speedup is guaranteed. Pipeline parallel across two slow
+PCs on Wi-Fi can be slower than single-node, and the distributed setup has not
+been measured yet.
 
 ## 10. Diagnostics
 

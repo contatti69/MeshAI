@@ -37,7 +37,7 @@ function engineHomeNotice(state) {
     return `<div class="notice info" id="engine-progress">
       <strong>${t("home.engine_installing")}</strong>
       <div class="progress" style="margin-top:.5rem"><span style="width:${progress}%"></span></div>
-      <div class="muted">${esc(current.message || "")} · ${progress}%</div></div>`;
+      <div class="muted">${esc(current.message || "")} · ${progress}% · ${t("home.engine_installing_hint")}</div></div>`;
   }
   if (name === "error") {
     return `<div class="notice danger" id="engine-error"><strong>${t("home.engine_error_title")}</strong>
@@ -46,8 +46,8 @@ function engineHomeNotice(state) {
   }
   const engine = status.engine || {};
   const installed = Boolean(info.installed_version);
-  if (!engine.available || engine.id === "mock" || !installed) {
-    return `<div class="notice" id="engine-missing"><strong>${t("home.engine_missing_title")}</strong>
+  if (!engine.available || !installed) {
+    return `<div class="notice danger" id="engine-missing"><strong>${t("home.engine_missing_title")}</strong>
       <p class="muted">${t("home.engine_missing_text")}</p>
       <div class="actions"><button class="btn btn-primary" data-action="engine-install">${t("home.engine_install")}</button>
       <button class="btn" data-action="engine-check">${t("home.engine_check")}</button></div></div>`;
@@ -65,7 +65,15 @@ function engineHomeNotice(state) {
       <div class="actions"><button class="btn btn-primary" data-action="engine-update">${t("home.engine_update_btn")}</button>
       <button class="btn" data-action="engine-check">${t("home.engine_check")}</button></div></div>`;
   }
-  return "";
+  // motore attivo: l'installazione e l'attivazione all'avvio sempre in evidenza
+  const checked = info.checked_at ? fmtTime(info.checked_at) : t("common.not_measured");
+  return `<div class="notice ok" id="engine-active">
+    <strong>${t("home.engine_active_title", { build: info.installed_version || engine.build_id || "?" })}</strong>
+    <p class="muted">${t("home.engine_active_text", {
+      devices: (engine.devices || []).join(", ") || "cpu",
+      checked,
+      channel: info.channel || "pinned",
+    })}</p></div>`;
 }
 
 function setupHomeCard(state) {
@@ -178,7 +186,6 @@ export function renderHome(state) {
   </div>
   ${lanWarn ? `<div class="notice info">${t("home.lan_bind_note", { host: esc(status.binds.control) })}</div>` : ""}
   ${releaseNote}
-  ${status.engine.id === "mock" ? `<div class="notice">${t("common.demo_warning")}</div>` : ""}
   ${setupHomeCard(state)}
   ${engineHomeNotice(state)}
   ${platformHomeCard(state)}
@@ -572,7 +579,7 @@ export function renderModels(state) {
       ? (models.installed.length ? `<div class="card table-wrap"><table><thead><tr><th>${t("models.name")}</th><th>${t("models.quant")}</th><th>${t("models.size")}</th><th>${t("models.license")}</th><th>${t("models.file")}</th><th>${t("common.actions")}</th></tr></thead><tbody>${installedRows}</tbody></table></div>`
         : `<div class="empty">${t("models.empty")}<p class="muted">${t("models.empty_hint")}</p></div>`)
       : tab === "repos" ? renderRepoModels(state) : renderRecommendations(state)}
-  ${state.status.engine.id === "mock" ? `<div class="notice" style="margin-top:1rem">${t("models.demo_note")}</div>` : ""}`;
+`;
 }
 
 /* ------------------------------------------------- modelli dai repository -- */
@@ -712,7 +719,7 @@ export function renderChat(state) {
   <div class="section-title"><h2>${t("chat.title")}</h2>
     <div class="inline"><span id="chat-jobinfo" class="inline">${chatJobInfo(state)}</span>
       <button class="btn btn-sm" data-action="chat-clear">${t("chat.clear")}</button></div></div>
-  ${state.status.engine.id === "mock" ? `<div class="notice">${t("chat.simulated_notice")}</div>` : ""}
+  ${!state.status.engine.available ? `<div class="notice danger">${t("chat.engine_missing_notice")}</div>` : ""}
   <div class="grid" style="grid-template-columns:1fr 300px;align-items:start">
     <div class="card">
       <div id="chat-messages" class="msg-list">${messages || `<div class="empty">${t("chat.empty")}</div>`}</div>

@@ -122,7 +122,6 @@ async function refreshPageData(page) {
       try {
         const info = await api("/api/agent/tools");
         state.agent.toolsCatalog = info.tools || [];
-        state.agent.simulated = Boolean(info.simulated);
         if (Array.isArray(info.models) && info.models.length && !state.agent.model) {
           state.agent.model = info.models[0];
         }
@@ -196,12 +195,34 @@ function updateChrome(offline, error) {
     nodeName.title = label ? `${t("common.local_node")}: ${label}` : "";
     nodeName.hidden = !label;
   }
+  // motore: installazione e attivazione di llama.cpp sempre visibili nella barra
   const engineBadge = $("#engine-badge");
   const engine = status?.engine || {};
-  const simulated = engine.id === "mock" || !engine.available;
-  engineBadge.textContent = simulated ? t("common.simulated") : String(engine.id || "?").toUpperCase();
-  engineBadge.className = `badge ${simulated ? "badge-warn" : "badge-ok"}`;
-  engineBadge.title = engine.available ? t("common.engine_ready") : t("common.demo_warning");
+  const installState = status?.engine_install?.state || {};
+  const installName = installState.state || "idle";
+  const installing = ["downloading", "verifying", "extracting", "installing"].includes(installName);
+  engineBadge.hidden = false;
+  if (!status) {
+    engineBadge.textContent = t("common.engine_unknown");
+    engineBadge.className = "badge badge-warn";
+    engineBadge.title = "";
+  } else if (installing) {
+    const percent = Math.round((installState.progress || 0) * 100);
+    engineBadge.textContent = `${t("common.engine_installing_badge")} ${percent}%`;
+    engineBadge.className = "badge badge-warn";
+    engineBadge.title = installState.message || t("home.engine_installing");
+  } else if (engine.available) {
+    engineBadge.textContent = `LLAMA.CPP · ${engine.build_id || engine.version || "?"}`;
+    engineBadge.className = "badge badge-ok";
+    engineBadge.title = t("common.engine_active_hint", {
+      build: engine.build_id || "?",
+      devices: (engine.devices || []).join(", "),
+    });
+  } else {
+    engineBadge.textContent = t("common.engine_missing_badge");
+    engineBadge.className = "badge badge-err";
+    engineBadge.title = t("common.engine_missing_hint");
+  }
   $("#banner-first-run").hidden = !(status && status.first_run);
   $("#footer-paths").textContent = status?.paths
     ? `${t("settings.data_dir")}: ${status.paths.data_dir}` : "";

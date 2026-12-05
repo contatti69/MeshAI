@@ -205,7 +205,6 @@ async def agent_tools(request: Request) -> dict[str, Any]:
     return {
         "tools": agent.tool_catalog(),
         "engine": services.engine_info.model_dump(),
-        "simulated": services.engine_info.id == "mock",
         "models": [record.id for record in services.models.installed()],
     }
 
