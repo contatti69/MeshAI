@@ -1,11 +1,12 @@
 # Sicurezza di MeshAI
 
-**Versione documento**: 0.1.0 · **Ambito**: Parte I — Core LAN
+**Versione documento**: 0.2.5 · **Ambito**: Parte I — Core LAN
 (mode `lan`, hub + nodi nella stessa rete locale)
 **Stato**: documento di progetto aggiornato allo stato reale. La **Parte I —
-Core LAN è completa lato codice e test**: pairing (codice effimero, PSK, SAS,
-revoca), cifratura delle PSK a riposo, controllo dei percorsi, server HTTP di
-hub e nodo, API, data plane orchestrato e **18 test di sicurezza verdi**.
+Core LAN è completa lato codice e test**: pairing (**auto-auth locale**, codice
+effimero solo per il remoto, PSK, SAS, revoca), cifratura delle PSK a riposo,
+controllo dei percorsi, server HTTP di hub e nodo, API, data plane orchestrato e
+**21 test di sicurezza verdi**.
 **Non** sono stati eseguiti: spike M2, data plane con `rpc-server` reale, TLS,
 revisione di sicurezza indipendente. **Nessuna revisione di sicurezza
 indipendente è stata eseguita.**
@@ -22,8 +23,16 @@ La versione estesa, con dettagli su pairing, PSK e data plane, è in
 - Default: **bind `127.0.0.1`**. La LAN si apre solo con una scelta esplicita
   dell'utente e un avviso; nessun UPnP, nessun port forwarding automatico,
   nessun relay cloud.
+- L'**auto-auth locale** considera fidata la LAN privata: chiunque sia nella
+  stessa /24 può registrarsi come nodo senza codice. È una scelta di progetto
+  (RT6) documentata e reversibile (auto-auth disattivabile, bind loopback, revoca).
 - Il **pairing è l'unica porta d'ingresso**: un nodo accoppiato e approvato è
   fidato e può servire inferenza; la revoca è immediata e chiude l'accesso.
+- **In locale l'autenticazione è automatica** (loopback o stessa /24 dell'hub,
+  RT6): il nodo riceve la PSK senza codice. Il **codice a 8 cifre** serve solo ai
+  collegamenti **remoti** (web/Internet/VPN), con impronta, SAS e approvazione.
+  Si disattiva con `pairing.auto_local = false`; un nodo revocato non torna
+  online da solo (`E_PAIR_REVOKED`).
 - Un nodo **pending** (in attesa di approvazione) non riceve lavoro.
 - Per nodi fuori dalla LAN fiduciaria si usa una **VPN dell'utente**
   (WireGuard/SSH/stunnel): l'app non fornisce relay.
@@ -34,7 +43,7 @@ La versione estesa, con dettagli su pairing, PSK e data plane, è in
 
 | Minaccia | Mitigazione implementata | Stato |
 |---|---|---|
-| Nodo non autorizzato in LAN | codice di pairing effimero (8 cifre, TTL 300 s) + PSK per coppia, approvazione esplicita, limite tentativi (`E_PAIR_ATTEMPTS`, 429), scadenza (`E_PAIR_EXPIRED`, 410) | **implementato e testato** (unit, integrazione, security) |
+| Nodo non autorizzato in LAN | dal remoto: codice effimero (8 cifre, TTL 300 s) + PSK per coppia, approvazione esplicita, limite tentativi (`E_PAIR_ATTEMPTS`, 429), scadenza (`E_PAIR_EXPIRED`, 410); in locale auto-auth solo da loopback/stessa /24 (`E_PAIR_LOCAL_ONLY`) | **implementato e testato** (unit, integrazione, security) |
 | Sniffing/alterazione del control plane | HTTP locale + PSK su ogni richiesta (`Authorization: Bearer`) con confronto a tempo costante; **HMAC sui messaggi non implementato**; TLS opzionale previsto per v1 | **parziale**: PSK sì, riservatezza/HMAC no |
 | `rpc-server` senza autenticazione | bind solo sull'interfaccia privata, firewall attivo, pairing, niente Internet; avviso in UI e rischio residuo documentato (sotto) | **orchestrazione pronta, mai eseguita con binari reali** |
 | Prompt o dati personali che finiscono sui nodi | i nodi **non loggano prompt**: solo metriche aggregate (`ms`, `tokens`, `vram_peak`); policy privacy del job (`local`/`lan`/`any`) applicata dal planner | **implementato e testato** (planner: privacy `local` esclude i remoti) |
@@ -103,7 +112,7 @@ Non esistono al momento versioni con supporto a lungo termine.
 
 ## 7. Test di sicurezza: cosa esiste davvero (spec §13.4)
 
-`tests/security/test_security.py` contiene **18 test verdi**. Copertura reale:
+`tests/security/test_security.py` contiene **21 test verdi**. Copertura reale:
 
 | # | Test richiesto | Stato |
 |---|---|---|
@@ -117,6 +126,7 @@ Non esistono al momento versioni con supporto a lungo termine.
 | 8 | nessun segreto nei log | **coperto** (redazione in `test_misc.py`) |
 | 9 | config con bind pubblico rifiutata | **coperto** (`0.0.0.0` vietato, GUI loopback obbligatoria) |
 | 10 | `E_FEDERATION_DISABLED` | **coperto** (`test_federazione_disattivata`) |
+| 11 | auto-auth locale accettata / remota rifiutata / disattivabile / revoca non aggirabile | **coperto** (`test_auto_auth_locale_disattivabile`, `test_nodo_rifiuta_auto_pair_da_remoto`, `test_nodo_revocato_non_si_riautentica_in_automatico`, `test_nodo_dimentica_la_psk_quando_revocato`) |
 
 Finché la copertura non è completa (punti 4, 6, 7) e non c'è una revisione
 indipendente, **non** si può parlare di versione «hardened».

@@ -53,7 +53,10 @@ def _request(method: str, path: str, **kwargs) -> Any:
             payload = response.json()
             error = payload.get("error") or {}
             code = str(error.get("code") or "E_INTERNAL")
-            detail = str(error.get("message") or payload)
+            # il server manda il messaggio generico del codice in `message` e il
+            # contesto specifico in `detail` (es. "la release X non e' piu'
+            # recente..."): la CLI deve mostrare il dettaglio, non perderlo.
+            detail = str(error.get("detail") or error.get("message") or payload)
         except ValueError:
             code = "E_INTERNAL"
             detail = f"HTTP {response.status_code}: {response.text[:300]}"
@@ -125,17 +128,63 @@ def cmd_node(args: argparse.Namespace) -> int:
 
 
 def cmd_pair(args: argparse.Namespace) -> int:
+    """Accoppia il nodo: automatico se l'hub e' locale, col codice se remoto."""
     import asyncio
 
-    from ..node_agent import load_state, pair_node
+    from ..node_agent import auto_pair_node, load_state, pair_node
+    from ..pairing import parse_pair_uri
 
     paths = resolve_paths()
     config = load_config(paths)
     state = load_state(config, paths)
-    result = asyncio.run(pair_node(state, args.hub, args.code))
-    print(f"Nodo {result['node_id']} ha chiesto di accoppiarsi a {result['hub_url']}")
-    print(f"SAS da confrontare a voce: {result['sas']}")
-    print("Stato: in attesa di approvazione dall'hub (pagina Nodi).")
+    hub = getattr(args, "hub", None)
+    code = getattr(args, "code", None) or ""
+    fingerprint = getattr(args, "fingerprint", None) or ""
+    uri = getattr(args, "uri", None)
+    if uri:
+        info = parse_pair_uri(uri)
+        code = code or info.get("code") or ""
+        fingerprint = fingerprint or info.get("fp") or ""
+        if not hub and info.get("host"):
+            port = info.get("port") or "8789"
+            hub = f"http://{info['host']}:{port}"
+    if not hub:
+        _print_error(
+            MeshError(
+                "E_VALIDATION",
+                detail="serve --hub <url> oppure --uri <meshai://pair?...>",
+            )
+        )
+        return 1
+    if code:
+        try:
+            result = asyncio.run(
+                pair_node(state, hub, code, fingerprint=fingerprint)
+            )
+        except MeshError as exc:
+            _print_error(exc)
+            return 1
+        print(f"Nodo {result['node_id']} collegato a {result['hub_url']} (collegamento remoto)")
+        print(f"SAS da confrontare a voce: {result['sas']}")
+        if result.get("approved"):
+            print("Stato: approvato dall'hub.")
+        else:
+            print("Stato: in attesa di approvazione dall'hub (pagina Nodi).")
+        return 0
+    try:
+        result = asyncio.run(auto_pair_node(state, hub))
+    except MeshError as exc:
+        _print_error(exc)
+        if exc.code in ("E_PAIR_CODE_REQUIRED", "E_PAIR_LOCAL_ONLY"):
+            print("Questo hub e' remoto: usa 'meshai pair --hub <url> --code <codice>'.")
+        elif exc.code == "E_PAIR_REVOKED":
+            print(
+                "Nodo revocato dal proprietario: serve un nuovo codice "
+                "('meshai pair --hub <url> --code <codice>') e la sua approvazione."
+            )
+        return 1
+    print(f"Nodo {result['node_id']} autenticato automaticamente su {result['hub_url']}")
+    print(f"SAS di conferma: {result['sas']} · stato: {result['status']} (locale, senza codice)")
     return 0
 
 
@@ -152,6 +201,13 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"GUI: {status.get('gui_url')}  Motore: {engine.get('id')} ({'ok' if engine.get('available') else 'non disponibile'})")
     nodes = status.get("nodes") or {}
     print(f"Nodi: {nodes.get('online', 0)} online / {nodes.get('total', 0)} totali, {nodes.get('pending', 0)} in attesa")
+    pairing = status.get("pairing") or {}
+    if pairing:
+        mode = "automatico in locale (senza codice)" if pairing.get("auto_local") else "solo con codice"
+        print(
+            f"Accoppiamento: {mode} · codice per il remoto "
+            f"({pairing.get('code_ttl_s', 300)} s, tentativi max {pairing.get('max_attempts', 5)})"
+        )
     for node in _request("GET", "/api/nodes").get("nodes", []):
         gpu = ", ".join(f"{g.get('name')} {g.get('vram_free_gb')}/{g.get('vram_total_gb')} GB" for g in node.get("gpus") or [])
         print(f"  - {node.get('name')} [{node.get('status')}] {node.get('os')}/{node.get('arch')} {gpu}".rstrip())
@@ -350,6 +406,227 @@ def cmd_diag(args: argparse.Namespace) -> int:
     return 0 if payload.get("ok") else 1
 
 
+def cmd_scan(args: argparse.Namespace) -> int:
+    """Scansione della rete locale: host vivi, MeshAI attivo e latenza."""
+    body: dict[str, Any] = {"icmp": not args.no_icmp, "timeout_ms": int(args.timeout_ms)}
+    if args.cidr:
+        body["cidrs"] = list(args.cidr)
+    payload = _request("POST", "/api/network/scan", json=body)
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    summary = payload.get("summary") or {}
+    networks = ", ".join(item.get("cidr", "?") for item in payload.get("networks", []))
+    print(
+        f"Scansione {networks or 'nessuna rete'} · "
+        f"{summary.get('hosts_total', 0)} indirizzi in {payload.get('duration_ms', 0)} ms"
+    )
+    print(f"{'#':>3} {'IP':<16} {'LATENZA':>10} {'MESHAI':<22} HOST")
+    for index, host in enumerate(payload.get("hosts", []), 1):
+        if not host.get("reachable") and not args.all:
+            continue
+        mesh = host.get("meshai") or {}
+        if mesh:
+            roles = "+".join(mesh.get("roles") or [mesh.get("role") or ""])
+            mesh_label = f"{roles} v{mesh.get('version', '')}".strip()
+        else:
+            mesh_label = "nodo noto" if host.get("known_node") else "non attivo"
+        latency = (
+            f"{host['latency_ms']:.1f} ms"
+            if host.get("latency_ms") is not None
+            else "non misurata"
+        )
+        name = host.get("hostname") or host.get("mac") or ""
+        print(f"{index:>3} {host['ip']:<16} {latency:>10} {mesh_label:<22} {name}".rstrip())
+    print(
+        f"\n{summary.get('reachable', 0)} raggiungibili · "
+        f"{summary.get('meshai_active', 0)} con MeshAI attivo · "
+        f"ordinati per velocita' decrescente"
+    )
+    return 0
+
+
+def cmd_release(args: argparse.Namespace) -> int:
+    """Release in LAN: pubblica o elenca (hub locale)."""
+    if args.subcommand == "publish":
+        payload = _request(
+            "POST",
+            "/api/releases/publish",
+            json={
+                "version": args.version,
+                "artifact_path": args.artifact,
+                "channel": args.channel,
+                "notes": args.notes or "",
+            },
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            release = payload.get("release") or {}
+            print(payload.get("message") or f"Nuova release {release.get('version')} disponibile")
+            print(
+                f"versione {release.get('version')} · canale {release.get('channel')} · "
+                f"sha256 {str(release.get('sha256'))[:16]}… · annunciata a {payload.get('announced_to', 0)} destinatari"
+            )
+            print(
+                "I nodi accoppiati la ricevono nell'heartbeat; con updates.mode=stage "
+                "la scaricano e verificano in automatico."
+            )
+        return 0
+    if args.subcommand == "unpublish":
+        payload = _request("DELETE", f"/api/releases/{args.version}")
+        if getattr(args, "json", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"Release {payload.get('removed')} ritirata: non viene piu' annunciata agli hub.")
+        return 0
+    view = _request("GET", "/api/releases")
+    if getattr(args, "json", False):
+        print(json.dumps(view, ensure_ascii=False, indent=2))
+        return 0
+    print(f"Versione corrente: {view.get('current_version')} · modalità update: {view.get('updates_mode')}")
+    if view.get("copies_dir"):
+        copies = ", ".join(view.get("pc_copies") or []) or "nessuna"
+        print(f"Copie locali sul PC: {view['copies_dir']} ({copies}; 'latest' sempre aggiornata)")
+    latest = view.get("latest") or {}
+    if latest:
+        flag = "AGGIORNAMENTO DISPONIBILE" if view.get("update_available") else "aggiornato"
+        print(
+            f"Ultima release: {latest.get('version')} ({latest.get('channel')}, "
+            f"{latest.get('published_at')}) · {flag}"
+        )
+    else:
+        print("Nessuna release pubblicata: usa 'meshai release publish <versione> --artifact <file>'.")
+    for item in view.get("releases") or []:
+        print(
+            f"  - {item.get('version')} · {item.get('channel')} · {item.get('artifact_name')} "
+            f"· {item.get('size_bytes')} byte · {str(item.get('sha256'))[:12]}…"
+        )
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    """Aggiornamento del nodo: stato e applicazione dell'artefatto in staging."""
+    from ..updates import apply_staged_update, update_view
+
+    paths = resolve_paths()
+    if args.subcommand == "apply":
+        state = apply_staged_update(paths)
+        if getattr(args, "json", False):
+            print(json.dumps(state, ensure_ascii=False, indent=2))
+        else:
+            print(f"Stato aggiornamento: {state.get('status')} · versione {state.get('version')}")
+            if state.get("restart_required"):
+                print("Riavvia il nodo per usare la nuova versione.")
+        return 0 if state.get("status") in ("installed", "ready") else 1
+    view = update_view(paths)
+    if getattr(args, "json", False):
+        print(json.dumps(view, ensure_ascii=False, indent=2))
+        return 0
+    print(
+        f"Versione {view.get('current_version')} · ultima annunciata {view.get('latest_version') or '—'} "
+        f"· stato {view.get('status')} · modalità {view.get('mode')}"
+    )
+    if view.get("update_available"):
+        print("Aggiornamento disponibile: il nodo lo scarica dall'hub (updates.mode).")
+    if view.get("restart_required"):
+        print("Riavvio richiesto per completare l'aggiornamento.")
+    return 0
+
+
+def _ensure_console() -> None:
+    """Avvio senza console (pythonw/scorciatoia): stdout/stderr su file di log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    stream = None
+    try:
+        logs_dir = resolve_paths().logs_dir
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        stream = open(logs_dir / "cli-console.log", "a", encoding="utf-8", buffering=1)
+    except OSError:  # pragma: no cover - ripiego su temp
+        import tempfile
+
+        try:
+            stream = open(
+                Path(tempfile.gettempdir()) / "meshai-console.log",
+                "a",
+                encoding="utf-8",
+                buffering=1,
+            )
+        except OSError:  # pragma: no cover - niente da fare
+            return
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    """Installa avvio automatico all'accesso e icona sul desktop."""
+    from ..platform import services, shortcuts
+
+    payload: dict[str, Any] = {}
+    if not args.no_autostart:
+        payload["autostart"] = services.install("hub")
+    if not args.no_desktop:
+        payload["desktop"] = shortcuts.create_desktop_shortcut()
+    ok = all(
+        bool(item.get("ok"))
+        for item in payload.values()
+        if isinstance(item, dict)
+    )
+    payload["ok"] = ok
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        autostart = payload.get("autostart") or {}
+        desktop = payload.get("desktop") or {}
+        if autostart:
+            mode = autostart.get("mode") or "?"
+            print(
+                f"{'[ OK ]' if autostart.get('ok') else '[ERR ]'} avvio automatico "
+                f"({mode}): {autostart.get('task') or autostart.get('path') or autostart.get('error') or ''}"
+            )
+        if desktop:
+            print(
+                f"{'[ OK ]' if desktop.get('ok') else '[ERR ]'} icona desktop: "
+                f"{desktop.get('path') or desktop.get('error') or ''}"
+            )
+        if args.no_autostart:
+            print("[INFO] avvio automatico non modificato (--no-autostart)")
+        if args.no_desktop:
+            print("[INFO] icona desktop non modificata (--no-desktop)")
+        print(
+            "MeshAI parte all'accesso e si apre dal desktop."
+            if ok
+            else "Alcune operazioni non sono riuscite: vedi sopra."
+        )
+        if ok:
+            print("Suggerimento: `meshai start` per avviarlo subito, `meshai uninstall` per rimuovere tutto.")
+    if args.start and ok:
+        shortcuts.launch_now()
+    return 0 if ok else 1
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    """Rimuove avvio automatico e icona desktop (dati e modelli restano)."""
+    from ..platform import services, shortcuts
+
+    payload = {
+        "autostart": services.uninstall("hub"),
+        "desktop": shortcuts.remove_desktop_shortcut(),
+    }
+    payload["ok"] = True
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        removed = (payload["desktop"] or {}).get("removed") or []
+        print("[ OK ] avvio automatico rimosso" if payload["autostart"].get("ok") else "[WARN] avvio automatico non rimosso")
+        print(f"[ OK ] scorciatoie rimosse: {len(removed)}" if removed else "[INFO] nessuna scorciatoia presente")
+        print("Dati, modelli e configurazione non sono stati toccati.")
+    return 0
+
+
 def cmd_service(args: argparse.Namespace) -> int:
     from ..platform import services
 
@@ -396,9 +673,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_node.set_defaults(func=cmd_node)
 
-    p_pair = sub.add_parser("pair", help="accoppia questo nodo a un hub")
-    p_pair.add_argument("--code", required=True)
-    p_pair.add_argument("--hub", required=True)
+    p_pair = sub.add_parser(
+        "pair",
+        help="accoppia questo nodo: automatico in locale, codice per il remoto",
+    )
+    p_pair.add_argument("--hub", default=None, help="es. http://192.168.1.10:8789")
+    p_pair.add_argument("--code", default=None, help="codice a 8 cifre (solo remoto)")
+    p_pair.add_argument(
+        "--uri",
+        default=None,
+        help="URI/QR dell'hub (meshai://pair?host=...&code=...&fp=...)",
+    )
+    p_pair.add_argument(
+        "--fingerprint",
+        default=None,
+        help="impronta attesa dell'hub (anti-MITM, dal QR)",
+    )
     p_pair.set_defaults(func=cmd_pair)
 
     p_status = sub.add_parser("status", help="stato hub, nodi e job")
@@ -458,6 +748,62 @@ def build_parser() -> argparse.ArgumentParser:
     p_diag.add_argument("--fix", action="store_true", help="applica i rimedi automatici disponibili")
     p_diag.set_defaults(func=cmd_diag)
 
+    p_scan = sub.add_parser(
+        "scan", help="scansiona la rete locale: host, MeshAI e latenza"
+    )
+    p_scan.add_argument(
+        "--cidr",
+        action="append",
+        default=None,
+        help="sottorete da scansionare (default: LAN principale), es. 192.168.1.0/24",
+    )
+    p_scan.add_argument("--timeout-ms", type=int, default=350, help="timeout del singolo probe")
+    p_scan.add_argument("--no-icmp", action="store_true", help="solo TCP, senza ping")
+    p_scan.add_argument("--all", action="store_true", help="mostra anche gli host non raggiungibili")
+    p_scan.add_argument("--json", action="store_true")
+    p_scan.set_defaults(func=cmd_scan)
+
+    p_release = sub.add_parser("release", help="release in LAN e aggiornamenti dei nodi")
+    release_sub = p_release.add_subparsers(dest="subcommand", required=True)
+    r_list = release_sub.add_parser("list", help="release pubblicate e stato")
+    r_list.add_argument("--json", action="store_true")
+    r_list.set_defaults(func=cmd_release)
+    r_publish = release_sub.add_parser("publish", help="pubblica una nuova release")
+    r_publish.add_argument("version", help="versione X.Y.Z")
+    r_publish.add_argument("--artifact", required=True, help="wheel/pacchetto della release")
+    r_publish.add_argument("--channel", choices=["stable", "patch"], default="stable")
+    r_publish.add_argument("--notes", default="", help="note della release")
+    r_publish.add_argument("--json", action="store_true")
+    r_publish.set_defaults(func=cmd_release)
+    r_unpublish = release_sub.add_parser("unpublish", help="ritira una release")
+    r_unpublish.add_argument("version", help="versione X.Y.Z")
+    r_unpublish.add_argument("--json", action="store_true")
+    r_unpublish.set_defaults(func=cmd_release)
+
+    p_update = sub.add_parser("update", help="aggiornamento del nodo (stato/apply)")
+    update_sub = p_update.add_subparsers(dest="subcommand", required=True)
+    for name in ("status", "apply"):
+        u_cmd = update_sub.add_parser(name)
+        u_cmd.add_argument("--json", action="store_true")
+        u_cmd.set_defaults(func=cmd_update)
+
+    p_install = sub.add_parser(
+        "install",
+        help="avvio automatico all'accesso + icona sul desktop",
+    )
+    p_install.add_argument("--no-autostart", action="store_true", help="non toccare l'avvio automatico")
+    p_install.add_argument("--no-desktop", action="store_true", help="non creare l'icona sul desktop")
+    p_install.add_argument("--start", action="store_true", help="avvia MeshAI subito dopo")
+    p_install.add_argument("--json", action="store_true")
+    p_install.set_defaults(func=cmd_install)
+
+    p_uninstall = sub.add_parser(
+        "uninstall",
+        help="rimuove avvio automatico e icona dal desktop",
+    )
+    p_uninstall.add_argument("--json", action="store_true")
+    p_uninstall.set_defaults(func=cmd_uninstall)
+
     p_service = sub.add_parser("service", help="servizio di sistema (hub|node)")
     service_sub = p_service.add_subparsers(dest="subcommand", required=True)
     for name in ("install", "uninstall", "status"):
@@ -469,6 +815,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _ensure_console()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

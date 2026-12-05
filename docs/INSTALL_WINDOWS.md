@@ -1,11 +1,11 @@
 # Installazione su Windows
 
-**Sistemi**: Windows 10/11 x64 · **Versione**: 0.1.0 · **Python richiesto**: 3.11+
+**Sistemi**: Windows 10/11 x64 · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
 
 > **Stato**: installazione **dai sorgenti verificata** in questo ambiente
 > (Windows, Python 3.13.2, venv). `meshai` e `python -m meshai` **funzionano**.
 > Gli installer `.exe`/portable sono script presenti in `packaging/`, ma
-> **nessuna build è stata prodotta o firmata** qui. La suite (157 test) gira
+> **nessuna build è stata prodotta o firmata** qui. La suite (248 test) gira
 > con `.venv\Scripts\python.exe -m pytest tests -q`. Stato aggiornato:
 > [`../README.md`](../README.md).
 
@@ -62,7 +62,7 @@ python -c "from meshai.errors import all_error_codes; print(len(list(all_error_c
 Suite di test (dalla radice del repo, con il venv attivo):
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests -q     # 157 passed
+.venv\Scripts\python.exe -m pytest tests -q     # 248 passed
 ```
 
 Primo avvio:
@@ -93,8 +93,8 @@ misurare prestazioni.
 
 | Artefatto | Uso |
 |---|---|
-| `MeshAI-0.1.0-setup.exe` (Inno Setup) | installazione classica, voce Start Menu, disinstaller |
-| `MeshAI-0.1.0-portable.zip` | estrazione in una cartella, nessuna installazione |
+| `MeshAI-0.2.5-setup.exe` (Inno Setup) | installazione classica, voce Start Menu, disinstaller |
+| `MeshAI-0.2.5-portable.zip` | estrazione in una cartella, nessuna installazione |
 
 Non esistono ancora: nessun pacchetto è stato prodotto o firmato. Finché non
 c'è firma del codice, SmartScreen può mostrare «Windows ha protetto il PC»:
@@ -207,3 +207,19 @@ restano nei percorsi del punto 4.
 | «motore simulato attivo» | nessun engine pack installato | è lo stato attuale: installa un engine pack verificato per l'inferenza reale |
 
 Log: `%LOCALAPPDATA%\MeshAI\logs\`. Diagnosi: `meshai diag`.
+
+## Avvio automatico e icona sul desktop
+
+```bash
+meshai install     # avvio automatico all'accesso + icona sul desktop
+meshai install --start
+meshai uninstall
+```
+
+Su Windows crea il task `MeshAI-hub` (o, se `schtasks` è bloccato dai criteri,
+una scorciatoia nella cartella Startup) e un'icona `.lnk` sul desktop con icona
+generata dall'app; MeshAI parte senza console. L'installer Windows seleziona di
+default entrambe le voci. Su Linux/macOS crea `meshai.desktop` / `MeshAI.command`.
+La release corrente (`0.2.5`) include `meshai release publish|list|unpublish` e
+`meshai update status|apply` per gli aggiornamenti automatici dei nodi in LAN.
+

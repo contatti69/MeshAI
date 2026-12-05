@@ -124,6 +124,42 @@ def test_cli_errore_tipizzato(capsys, monkeypatch):
     assert "Rimedio" in stderr
 
 
+def test_cli_mostra_il_dettaglio_errore_del_server(monkeypatch):
+    """`error.detail` del server (contesto specifico) non deve andare perso."""
+    from meshai.cli import main as cli_module
+
+    class _Response:
+        status_code = 422
+        content = json.dumps(
+            {
+                "error": {
+                    "code": "E_RELEASE_INVALID",
+                    "message": "Release non valida.",
+                    "detail": "la release 0.2.5 non e' piu' recente dell'ultima pubblicata (0.2.5)",
+                }
+            }
+        ).encode()
+
+        def json(self):
+            return json.loads(self.content)
+
+    class _Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def request(self, *args, **kwargs):
+            return _Response()
+
+    monkeypatch.setattr(cli_module, "_client", lambda timeout=60.0: _Client())
+    with pytest.raises(MeshError) as info:
+        cli_module._request("POST", "/api/releases/publish", json={})
+    assert info.value.code == "E_RELEASE_INVALID"
+    assert "non e' piu' recente" in (info.value.detail or "")
+
+
 # --------------------------------------------------------------- servizi --
 def test_systemd_unit():
     unit = platform_services.render_systemd_unit("node", ["/usr/bin/python", "-m", "meshai", "node"])
@@ -150,8 +186,12 @@ def test_windows_task_commands():
 
 def test_exec_command_da_sorgenti():
     command = platform_services.exec_command("node")
-    assert command[0] == sys.executable
+    # su Windows l'avvio automatico usa pythonw.exe per non aprire la console
+    assert Path(command[0]).name in {"python.exe", "pythonw.exe"}
+    assert Path(command[0]).parent == Path(sys.executable).parent
     assert command[1:] == ["-m", "meshai", "node"]
+    hub_command = platform_services.exec_command("hub")
+    assert hub_command[1:] == ["-m", "meshai", "start", "--no-browser"]
 
 
 # -------------------------------------------------------------- hardware --

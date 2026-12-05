@@ -6,8 +6,9 @@ misure su hardware reale.
 
 > **Stato attuale del repository**: la **Parte I — Core LAN è completa lato
 > codice e test**. Esistono moduli di dominio, hub, API `/v1` e `/api`, control
-> plane, server del nodo, CLI, GUI con 9 pagine, packaging, workflow CI e
-> **157 test verdi** (101 unit, 34 integrazione, 18 sicurezza, 4 e2e). Restano
+> plane, server del nodo, CLI, GUI con 10 pagine, packaging, workflow CI e
+> **248 test verdi** (164 unit, 59 integrazione, 21 sicurezza, 4 e2e), con
+> autenticazione automatica in locale e codice solo per il remoto. Restano
 > fuori: spike M2 su hardware reale, build PyInstaller, matrice T1–T6, scheduler
 > (quote/priorità), TLS, tray e federazione (Parte II). Prima di aprire una
 > modifica, leggi `README.md` → «Stato reale del progetto» e `docs/TESTING.md`.

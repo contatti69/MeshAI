@@ -1,12 +1,12 @@
 # Architettura di MeshAI — Parte I (Core LAN)
 
-**Versione**: 0.1.0 · **Snapshot del codice**: 2026-12-04
+**Versione**: 0.2.5 · **Snapshot del codice**: 2026-12-05
 
 > Stato: **Parte I (Core LAN): M0–M8 implementati e coperti da test, salvo spike
 > M2 e build M8**. Esistono librerie di dominio, hub HTTP (`/v1`, `/api`,
 > `/cp`), server del nodo, watchdog, servizi di piattaforma, CLI, script/CI,
-> packaging e una GUI con 9 pagine verificata in browser headless. La suite ha
-> **157 test verdi** (101 unit, 34 integrazione, 18 sicurezza, 4 e2e).
+> packaging e una GUI con 10 pagine verificata in browser headless. La suite ha
+> **248 test verdi** (164 unit, 59 integrazione, 21 sicurezza, 4 e2e).
 > **Mancano o non sono eseguiti**: `scheduler.py` (quote/priorità), tray, TLS,
 > TP/replica, **verifica su hardware reale** (spike M2, matrice T1–T6) e **build
 > dei pacchetti**. Il repository è in scrittura attiva: qui vale lo snapshot del
@@ -40,15 +40,16 @@ non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
 
 | Componente | File | Responsabilità | Stato |
 |---|---|---|---|
-| Metadati / protocollo | `__init__.py` | `0.1.0`, `PROTOCOL_VERSION = 1` | presente |
+| Metadati / protocollo | `__init__.py` | `0.2.5`, `PROTOCOL_VERSION = 1` | presente |
 | Avvio modulo | `__main__.py` | `python -m meshai <comando>` senza install | presente |
-| Errori | `errors.py` | 35 codici `E_*`, it/en, rimedio, `http_status`, `retryable` | presente |
+| Errori | `errors.py` | 43 codici `E_*`, it/en, rimedio, `http_status`, `retryable` | presente |
 | Percorsi | `paths.py` | risoluzione per OS, override env, scritture atomiche | presente |
 | Configurazione | `config.py` | schema TOML, default, validazione, backup, reset, migrazione | presente |
 | Schemi dati | `models.py` | pydantic v2: manifest, modello, piano, job, misure, pairing | presente |
 | Persistenza | `db.py` | SQLite v1, 13 tabelle, WAL, migrazioni idempotenti, eventi, retention | presente |
 | Segreti | `secrets.py` | chiave locale `secret.key` + Fernet per le PSK | presente |
-| Pairing | `pairing.py` | codice 8 cifre, PSK, SAS, QR, approvazione, revoca | presente |
+| Pairing | `pairing.py` | **automatico in locale** (PSK subito, nodo approvato), **codice 8 cifre per il remoto**, PSK, SAS, QR, approvazione, revoca | presente |
+| Riconoscimento locale/remoto | `localnet.py` | loopback, stessa /24, `pairing.extra_local_cidrs`; decisione della procedura di auth | presente |
 | Control plane (client) | `transport.py` | `NodeClient`, `HubControlClient`, PSK Bearer, retry | presente |
 | Registro nodi | `registry.py` | stato runtime, heartbeat, RTT/throughput, sweep, sovranità | presente |
 | Hardware | `hardware.py` | CPU/GPU/RAM/disco/rete, `build_manifest`, `hardware_score` | presente |
@@ -59,17 +60,21 @@ non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
 | Misure | `metrics.py` | serie con `source`, aggregati, baseline, speedup | presente |
 | Report | `report.py` | JSON, Markdown, CSV | presente |
 | Scoperta | `discovery.py` | mDNS opzionale (spento) | presente |
+| Scansione LAN | `lanscan.py` | host vivi, MeshAI attivo, latenza; ordinamento per velocità | presente |
+| Rete di disponibilità | `availability.py` | beacon UDP con risorse, peer TTL, seed da scansione, **auto-auth dei nodi LAN non accoppiati** | presente |
+| Release/aggiornamenti | `updates.py` | manifest+sha256 in LAN, staging nodi, apply wheel | presente |
+| Icona desktop | `platform/shortcuts.py` | `.ico` generata, `.lnk`/`.desktop`/`.command`, Startup | presente |
 | Logging | `logging_setup.py` | JSON lines + redazione | presente |
 | Motori | `engine/base.py`, `mock.py`, `llamacpp.py`, `rpc.py`, `packs.py` | interfacce, motore simulato, launcher, supervisore RPC, pack | presente |
 | Piattaforma | `platform/__init__.py`, `services.py` | spawn, kill dell'albero, bind, browser, IP privato, servizi di sistema | presente |
 | Avvio app | `app.py` | due server uvicorn sullo stesso loop: GUI/API `127.0.0.1:8788` e control plane `:8789`; rifiuta un secondo hub e apre il browser su quello vivo | presente |
 | Servizi hub | `hub.py` | costruzione di DB, registry, `PairingManager`, `ModelStore`, `JobManager`, `MetricsCollector`, watchdog | presente |
 | API HTTP | `api/app.py`, `openai.py`, `internal.py`, `control.py` | `/v1` (models, chat/completions SSE, completions, embeddings, health), `/api` (status, pairing, nodes, models, plan, jobs, bench, metrics, diag, events, reports, settings, logs, system), `/cp` (health, hello, heartbeat, manifest), header di sicurezza e handler `E_*` | presente |
-| Server nodo | `node_agent.py`, `node_main.py` | `/node/health`, `/info`, `/pair`, `/manifest`, `/status`, `/prepare`, `/lease`, `/stop`, `/release`, `/metrics`, `/probe` | presente |
+| Server nodo | `node_agent.py`, `node_main.py` | `/node/health`, `/info`, `/pair` (`auto` locale / codice remoto), `/manifest`, `/status`, `/prepare`, `/lease`, `/stop`, `/release`, `/metrics`, `/probe` | presente |
 | Watchdog | `watchdog.py` | heartbeat scaduto, degrado, cleanup | presente |
 | CLI | `cli/main.py` | comandi §10.2; `python -m meshai` via `__main__.py` | presente |
-| GUI | `ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, `ui/i18n/*.json` | interfaccia locale con 9 pagine (Home/pairing, nodi, modelli, chat, job, misure, impostazioni, diagnosi, federazione), i18n it/en, asset locali; verificata in browser headless | presente e verificata |
-| Test | `tests/unit`, `tests/integration`, `tests/security`, `tests/e2e` | 157 test: 101 unit, 34 integrazione, 18 sicurezza, 4 e2e (incluso lo smoke reale) | presenti e verdi |
+| GUI | `ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, `ui/i18n/*.json` | interfaccia locale con 10 pagine (Home/pairing, nodi, rete, modelli, chat, job, misure, impostazioni, diagnosi, federazione), i18n it/en, asset locali; verificata in browser headless | presente e verificata |
+| Test | `tests/unit`, `tests/integration`, `tests/security`, `tests/e2e` | 248 test: 164 unit, 59 integrazione, 21 sicurezza, 4 e2e (incluso lo smoke reale con auto-auth locale) | presenti e verdi |
 | Script | `scripts/smoke_local.py`, `soak.py`, `release_check.py`, `build_all.*` | smoke E2E, soak, controlli di release, build | presenti |
 | Packaging | `packaging/` | PyInstaller hub/node, Inno Setup, portable, Linux (desktop/systemd/AppImage/deb), macOS (plist/DMG) | presente; **nessuna build eseguita** |
 | CI | `.github/workflows/ci.yml`, `e2e.yml`, `release.yml` | matrix 3 OS, E2E notturno, release su tag | definita; **non eseguita su runner** |
@@ -82,6 +87,7 @@ non è raggiungibile dal client**; la **GUI non è esposta in LAN**.
 | GUI/API hub (`/`, `/v1`, `/api`) | **8788** | `127.0.0.1` obbligatorio | solo locale, sempre | il validator rifiuta host non loopback |
 | Control plane hub↔nodi | **8789** | `lan` (interfaccia privata) o `loopback` | LAN solo in `lan` | `control_host` accetta `loopback`/`lan`/IP; `0.0.0.0` vietato |
 | HTTP del nodo | **8790** | interfaccia privata del nodo | LAN solo in `lan` | `node_host`, `node_port` |
+| Rete di disponibilità | **8792** (UDP) | broadcast delle sottoreti private | solo locale | `availability_port`, `availability_interval_s`, `availability_ttl_s` |
 | Portale federazione | **8791** | `127.0.0.1` | spento (Parte II) | `federation.enabled = false` |
 | Data plane RPC | **50052–50099** | interfaccia privata | solo `lan` | `rpc_base_port = 50052`, `rpc_port_count = 48` |
 
@@ -105,7 +111,7 @@ Endpoint reali nel client (`transport.py`), con PSK:
 | hub→nodo | `POST /node/lease` | Bearer PSK | rinnovo TTL |
 | hub→nodo | `GET /node/metrics` | Bearer PSK | misure aggregate |
 | hub→nodo | `GET /node/probe?bytes=` | Bearer PSK | throughput misurato (1 MiB) |
-| nodo→hub | `POST /cp/node/hello` | nessuna (pairing) | codice, manifest, `node_id` |
+| nodo→hub | `POST /cp/node/hello` | nessuna (pairing) | `auto` (locale) oppure `code` (remoto), manifest, `node_id`; risposta con PSK/SAS e stato |
 | nodo→hub | `POST /cp/node/heartbeat` | Bearer PSK | risorse libere ogni 5 s |
 | nodo→hub | `POST /cp/node/manifest` | Bearer PSK | manifest dopo il pairing |
 
@@ -115,6 +121,28 @@ il server HTTP del nodo (`node_agent.py`) e il router `/cp/*` dell'hub
 sono avviati. La suite li esercita con client ASGI in-process e con nodi finti;
 lo smoke E2E usa i processi reali. Resta non verificato il comportamento su due
 macchine fisiche e con il data plane `llama.cpp` reale.
+
+### 4.1b Autenticazione dei nodi (locale automatica, remota a codice)
+
+La procedura dipende dalla **provenienza** del client, decisa in `localnet.py`
+(loopback, stessa /24 degli indirizzi dell'hub, reti in `pairing.extra_local_cidrs`).
+
+- **Locale (`auto-local`)**: il nodo all'avvio prova l'hub noto o lo scopre con
+  `discover_peers`; chiama `/cp/node/hello` con `auto: true` e riceve subito una
+  PSK, risultando `online` e già approvato. Anche l'hub, appena la rete di
+  disponibilità vede un nodo LAN non accoppiato, gli chiede
+  `POST /node/pair {"auto": true}`: il nodo chiama a sua volta l'hub e viene
+  autenticato. Se l'hub non è ancora acceso il nodo ritenta in background.
+- **Remota**: senza codice l'hub risponde `E_PAIR_CODE_REQUIRED` (400); con
+  `auto: true` da fuori rete risponde `E_PAIR_LOCAL_ONLY` (403). La procedura
+  remota richiede codice TTL 300 s, impronta dell'hub, SAS e approvazione; il
+  nodo resta `pending` e non riceve job.
+- **Revoca**: un nodo revocato non viene riattivato dall'auto-auth
+  (`E_PAIR_REVOKED`, evento `node_auto_pair_denied`); un nuovo codice lo riporta
+  in `pending` e richiede una nuova approvazione. Se l'hub revoca, il nodo
+  dimentica la PSK quando l'heartbeat riceve `E_AUTH`/`E_NODE_NOT_FOUND`.
+- **Configurazione**: `[pairing] auto_local` (default `true`), `code_ttl_s`,
+  `max_attempts`, `require_approval_remote`, `extra_local_cidrs`.
 
 ### 4.2 Sequenza di un job (`jobs.py`)
 
@@ -303,6 +331,7 @@ Sezioni e default principali:
 | `[network]` | `gui_host="127.0.0.1"`, `gui_port=8788`, `control_host="lan"`, `control_port=8789`, `node_host="lan"`, `node_port=8790`, `rpc_transport="clear"`, `require_tunnel_off_lan=true`, `mdns=false`, `tls=false`, `rpc_base_port=50052`, `rpc_port_count=48`, `api_key=""`, `heartbeat_interval_s=5`, `node_timeout_s=15`, `prepare_timeout_s=180` |
 | `[engine]` | `backend="auto"` (`auto`/`llamacpp`/`mock`), `margin_vram=0.15`, `ctx_default=8192`, `overhead_ratio=0.08`, `load_timeout_s=240`, `infer_timeout_s=600` |
 | `[storage]` | `models_dir=""`, `keep_jobs_days=30`, `keep_logs_days=14`, `max_download_mbps=0` |
+| `[pairing]` | `auto_local=true`, `code_ttl_s=300`, `max_attempts=5`, `require_approval_remote=true`, `extra_local_cidrs=[]` |
 | `[sharing]` | `gpu_minutes_day=240`, `debt_max_minutes=60`, `windows=[]`, `sovereignty="open"`, `preempt="deny"` |
 | `[federation]` | `enabled=false`, `portal_enabled=false`, `portal_host="loopback"`, `portal_port=8791`, `mode="batch"`, `require_https=true`, `max_replicas/peers`, `verification="redundant"`, `no_money=true` |
 
@@ -320,7 +349,45 @@ ripristina i default. Nessun segreto nel file.
   mai zero inventato.
 - Errori tipizzati con `code` + `remediation`, mostrati da UI/CLI.
 - Log JSON lines con `job_id`, `node_id`, `component`; redazione dei segreti.
-- **Regola «file sotto le 500 righe» non rispettata ovunque**: `jobs.py` (~856
-  righe), `ui/views.js` (~706) e `hub.py` (~503) la superano; `planner.py`
-  (~479) rientra. Sono debiti tecnici dichiarati, non eccezioni silenziose.
-  Type hints presenti; i test per unità esistono (157 test).
+- **Regola «file sotto le 500 righe» non rispettata ovunque**: `jobs.py` (~899
+  righe), `ui/views.js` (~997), `hub.py` (~971), `node_agent.py` (~784),
+  `cli/main.py` (~766), `lanscan.py` (~728), `updates.py` (~688),
+  `availability.py` (~627), `api/internal.py` (~603), `planner.py` (~522) la
+  superano. Sono debiti tecnici dichiarati, non eccezioni silenziose.
+  Type hints presenti; i test per unità esistono (248 test).
+
+## 12. Rete di disponibilità, release e aggiornamenti automatici
+
+**Rete di disponibilità (`availability.py`)** — ogni istanza annuncia sé stessa con
+un datagramma UDP JSON (porta `8792`, intervallo 5 s) sulle broadcast delle
+sottoreti private e ascolta gli annunci altrui; la tabella peer ha TTL 20 s. Il
+beacon è anche il segnale che fa scattare l'**autenticazione automatica** dei nodi
+LAN non ancora accoppiati (vedi §4.1b). Il
+documento contiene solo hardware/stato (versioni, CPU/RAM/GPU, job attivi,
+release pubblicata): niente prompt, niente PSK. Dopo la scansione LAN i peer
+MeshAI entrano nella rete anche via HTTP (`/node/availability`,
+`/cp/availability`), così funziona pure con broadcast filtrato. L'hub invia
+l'aggiornamento ai nodi accoppiati nella risposta dell'heartbeat.
+
+**Release in LAN (`updates.py`)** — l'hub pubblica un manifest (versione
+semantica, canale, note, `sha256`, dimensione) e copia l'artefatto in
+`<data>/releases`. Il beacon di disponibilità riporta l'ultima release: **ogni
+hub della LAN la vede senza pairing**. Il nodo riceve l'avviso `update`
+nell'heartbeat, scarica l'artefatto dal control plane LAN dell'hub, verifica lo
+`sha256` e lo mette in staging (`updates.mode = stage`); con `install` esegue
+`pip install --no-index` del wheel e segnala `restart_required`. Un artefatto non
+verificato viene scartato; `meshai release publish|list|unpublish` e
+`meshai update status|apply` espongono il ciclo da CLI.
+Sul PC resta **sempre** una copia della release in
+`<data>/release-copies/<versione>/` (artefatto + `release.json` +
+`SHA256SUMS.txt`) e in `release-copies/latest/`: all'avvio dell'hub
+`sync_copies()` riallinea le copie, così il pacchetto è disponibile per
+reinstallazioni e redistribuzione. La GUI mostra il nome del nodo locale
+nella barra superiore (`#node-name`).
+
+**Installazione (`platform/shortcuts.py`)** — icona `.ico` generata in Python
+(nessun asset binario), scorciatoia desktop `.lnk` (WScript.Shell via PowerShell),
+`.desktop` (Linux) o `.command` (macOS); su Windows, se `schtasks` è bloccato si
+usa la scorciatoia nella cartella Startup del profilo. `meshai install` registra
+avvio automatico e icona, `meshai uninstall` li rimuove senza toccare i dati.
+

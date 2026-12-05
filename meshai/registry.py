@@ -187,6 +187,26 @@ class NodeRegistry:
         self.db.execute("UPDATE nodes SET name=? WHERE id=?", (name[:120], node_id))
         return self.get(node_id)
 
+    def set_app_version(self, node_id: str, version: str) -> None:
+        """Aggiorna la versione dichiarata dal nodo (heartbeat), senza toccare il resto."""
+        value = str(version or "").strip()[:40]
+        if not value:
+            return
+        row = self.db.query_one("SELECT manifest_json FROM nodes WHERE id=?", (node_id,))
+        if row is None:
+            return
+        try:
+            manifest = NodeManifest.model_validate_json(row["manifest_json"] or "{}")
+        except ValueError:  # pragma: no cover - manifest corrotto
+            return
+        if manifest.app_version == value:
+            return
+        manifest.app_version = value
+        self.db.execute(
+            "UPDATE nodes SET manifest_json=? WHERE id=?",
+            (manifest.model_dump_json(), node_id),
+        )
+
     # -- timeout e riconciliazione -------------------------------------------
     def sweep(self, timeout_s: int = 15) -> list[NodeRecord]:
         """Marca offline i nodi online senza heartbeat entro `timeout_s`."""

@@ -89,7 +89,7 @@ Nessuna di queste è avviata. Non esistono `federation/goal.py`, `portal.py`,
   RPC, e `rpc-server` non deve essere raggiungibile da Internet.
 - La federazione richiede la DoD della Parte I: identità, pairing, DB, API, UI ed
   engine devono essere stabili e testati prima di aggiungere capacità P2P. Oggi
-  la Parte I è completa lato codice e test (**157 test verdi**), ma mancano
+  la Parte I è completa lato codice e test (**248 test verdi**), ma mancano
   spike M2, build di release e matrice cross-OS.
 
 ## 6. Cosa servirebbe per iniziare (e cosa non basta)

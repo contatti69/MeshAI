@@ -72,8 +72,8 @@ Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Avvia MeshAI (nodo) all'accesso con Task Scheduler"; GroupDescription: "Servizio:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "autostart"; Description: "Avvia MeshAI (hub) all'accesso con Task Scheduler"; GroupDescription: "Servizio:"
 
 [Files]
 ; Hub: tutto il bundle one-folder alla radice dell'app.
@@ -92,17 +92,17 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "MeshAI hub - GUI e API su 127.0.0.1:8788"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 ; Avvio dopo l'installazione (silenzioso: non blocca).
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent unchecked
-; Registrazione opzionale del nodo all'accesso (Task Scheduler, per utente).
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\service.ps1"" install -Role node -Exe ""{app}\node\{#MyAppNodeExe}"""; Tasks: autostart; Flags: runhidden waituntilterminated
+; Avvio automatico dell'hub all'accesso (Task Scheduler, per utente).
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\service.ps1"" install -Role hub -Exe ""{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: runhidden waituntilterminated
 
 [UninstallRun]
 ; Stop + rimozione del task prima di cancellare i file (solo task dell'app).
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\service.ps1"" uninstall -Role node -Exe ""{app}\node\{#MyAppNodeExe}"""; Flags: runhidden waituntilterminated; RunOnceId: "MeshAIRemoveNodeTask"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\service.ps1"" uninstall -Role hub -Exe ""{app}\{#MyAppExeName}"""; Flags: runhidden waituntilterminated; RunOnceId: "MeshAIRemoveHubTask"
 
 [UninstallDelete]
 ; Solo cio' che l'installer ha creato: dati e modelli restano (cap. 11.3).

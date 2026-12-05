@@ -162,7 +162,26 @@ def open_browser(url: str) -> bool:
 
 
 def private_ip() -> str:
-    """IP privato dell'interfaccia usata per la LAN; loopback se non disponibile."""
+    """IP privato dell'interfaccia usata per la LAN; loopback se non disponibile.
+
+    Preferisce l'indirizzo scelto dal sistema per la rotta di default (il
+    `connect` UDP verso TEST-NET-1 non invia pacchetti): evita di annunciare
+    interfacce virtuali come hotspot/VMware quando la LAN vera e' un'altra.
+    """
+    try:
+        import socket as _socket
+
+        probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        try:
+            probe.settimeout(0.2)
+            probe.connect(("192.0.2.1", 9))
+            candidate = str(probe.getsockname()[0])
+        finally:
+            probe.close()
+        if candidate and not candidate.startswith("127.") and not candidate.startswith("169.254."):
+            return candidate
+    except OSError:  # pragma: no cover - nessuna rotta
+        pass
     try:
         import psutil
 

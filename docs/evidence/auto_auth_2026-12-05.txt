@@ -1,0 +1,40 @@
+# Autenticazione automatica in locale — evidenza reale (MeshAI 0.2.5)
+
+Hub MeshAI 0.2.5 in esecuzione su questo PC (GUI 127.0.0.1:8788, control
+plane 192.168.1.55:8789). Nodo MeshAI avviato in una home separata **senza**
+`--hub` e **senza** `--code`: l'hub lo rileva dal beacon della rete di
+disponibilità e lo autentica da solo, registrandolo `online` e approvato.
+Nessun codice è stato generato né usato (la procedura a codice resta solo
+per i collegamenti remoti).
+
+Data: 2026-12-05T12:23:42+01:00
+
+## Transcript
+
+- [PASS] nodo avviato senza codice — node_id=nodo-175adb
+- [PASS] hub in esecuzione — v0.2.5 · pairing auto_local=True mode=auto-local · release 0.2.5
+- [PASS] nodo rilevato e autenticato SENZA codice — in 1.2s · status=online approved=True name=nodo-windows
+- [PASS] nodo in modalità auto-local — paired=True approved=True hub=http://192.168.1.55:8789
+- [PASS] eventi di audit dell'auto-auth — 8 eventi
+-   evento 2026-12-05T11:23:42+00:00 node_auto_paired {"node_id": "nodo-175adb", "name": "nodo-windows", "address": "192.168.1.55", "mode": "auto-local"}
+-   evento 2026-12-05T11:23:42+00:00 node_auto_pair_requested {"node_url": "http://192.168.1.55:8790", "expected_node_id": "nodo-175adb", "source": "availability", "status_code": 200, "detail": null}
+
+NODO_PID=22016 NODO_ID=nodo-175adb
+
+## Revoca: il nodo non resta accoppiato a un hub che lo rifiuta
+
+- revoca dall'hub del nodo `nodo-175adb` → stato hub: `revoked`;
+- dopo la revoca il nodo riporta `paired=False`, `approved=False` e `last_pair_error` con la revoca;
+- la PSK è stata eliminata dall'hub (`revoke` cancella `node_secrets`) e il
+  nodo la dimentica al primo heartbeat rifiutato (`E_AUTH`/`E_NODE_NOT_FOUND`);
+- l'auto-auth di un nodo revocato è rifiutata con `E_PAIR_REVOKED`: per
+  rientrare serve un nuovo codice del proprietario + nuova approvazione
+  (coperto dai test di integrazione).
+
+Data verifica: 2026-12-05T12:33:13+01:00
+
+Eventi recenti:
+- 2026-12-05T11:33:12+00:00 availability_peer_up
+- 2026-12-05T11:33:11+00:00 node_revoked
+- 2026-12-05T11:32:51+00:00 network_scan
+- 2026-12-05T11:32:16+00:00 network_scan

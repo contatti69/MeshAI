@@ -222,3 +222,62 @@ def test_nodo_finto_registrato_non_autentica_senza_psk(hub):
     with pytest.raises(MeshError):
         # il nodo finto ha una PSK tecnica nel DB: autenticare con stringa vuota fallisce
         hub.pairing.authenticate("nodo-nopsk", "")
+
+# ------------------------------------------------ auto-auth 0.2.5 -------
+@pytest.mark.asyncio
+async def test_auto_auth_locale_disattivabile(control_api, hub):
+    hub.config.pairing.auto_local = False
+    hub.pairing.config = hub.config
+    response = await control_api.post(
+        "/cp/node/hello", json={"auto": True, "node_id": "nodo-disabilitato"}
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "E_PAIR_CODE_REQUIRED"
+    # il codice resta disponibile anche in locale (procedura manuale esplicita)
+    code = hub.pairing.generate_code().code
+    coded = await control_api.post(
+        "/cp/node/hello", json={"code": code, "node_id": "nodo-disabilitato"}
+    )
+    assert coded.status_code == 200
+    assert coded.json()["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_nodo_rifiuta_auto_pair_da_remoto(node_state):
+    import httpx
+
+    from meshai.node_agent import create_node_app
+
+    transport = httpx.ASGITransport(
+        app=create_node_app(node_state), client=("100.64.10.20", 4321)
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="http://node") as client:
+        response = await client.post(
+            "/node/pair", json={"auto": True, "hub_url": "http://192.168.1.74:8789"}
+        )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "E_PAIR_LOCAL_ONLY"
+
+
+def test_nodo_dimentica_la_psk_quando_revocato(node_state):
+    """Se l'hub revoca il nodo, il nodo non resta "accoppiato" a un hub che lo rifiuta."""
+    import json
+
+    from meshai.errors import MeshError
+    from meshai.node_agent import _forget_pairing
+
+    node_state.psk = "a" * 64
+    node_state.hub_url = "http://192.168.1.55:8789"
+    node_state.approved = True
+    node_state.pairing_mode = "code"
+    node_state.save()
+    _forget_pairing(node_state, MeshError("E_NODE_NOT_FOUND"))
+    assert node_state.paired is False
+    assert node_state.psk == ""
+    assert node_state.hub_url == ""
+    assert node_state.approved is False
+    assert node_state.pairing_mode == ""
+    assert "revocato" in (node_state.last_pair_error or "").lower()
+    saved = json.loads(node_state.paths.node_state_file.read_text(encoding="utf-8"))
+    assert saved["psk"] == ""
+    assert saved["hub_url"] == ""

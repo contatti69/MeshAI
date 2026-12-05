@@ -36,20 +36,31 @@ export function renderHome(state) {
   const code = state.pairCode;
   const lanWarn = status.warnings?.find((item) => item.includes("control plane"));
   const qrHtml = code && code.qr_svg ? `<div class="qr" id="qr-box">${code.qr_svg}</div>` : "";
+  const release = status.release || {};
+  const releaseNote = release.update_available
+    ? `<div class="notice" id="release-notice"><strong>${t("release.available_title", { version: release.latest_version })}</strong>
+        <p class="muted">${t("release.available_text", {
+          current: release.current_version || "",
+          mode: release.updates_mode || "stage",
+        })}</p></div>`
+    : "";
   const steps = [
     {
       done: online.length > 1 || (online.length === 1 && pending.length === 0 && code === null && state.nodes.length > 1),
       title: t("home.step1_title"),
       desc: t("home.step1_desc"),
-      actions: `${code
+      actions: `${status.pairing?.auto_local !== false
+        ? `<p class="muted">${t("home.pairing_auto_note")}</p>`
+        : ""}${code
         ? `<div class="code-box"><span class="pair-code">${esc(code.code)}</span>
              <button class="btn btn-sm" data-action="copy-code">${t("common.copy")}</button>
              <button class="btn btn-sm" data-action="gen-code">${t("home.new_code")}</button></div>
            <div class="muted" id="pair-expiry" data-expires="${esc(code.expires_at)}">${t("home.pairing_expires", { s: code.expires_in_s })}</div>${qrHtml}
-           <p class="muted">${t("home.pairing_hint")}</p>`
+           <p class="muted"><span class="tag">${t("home.remote_only_badge")}</span> ${t("home.pairing_hint")}</p>`
         : `<button class="btn btn-primary" data-action="gen-code">${t("home.enable_pairing")}</button>`}
          ${pending.length ? `<div class="card-soft" style="margin-top:.6rem"><strong>${t("home.pending_nodes")}</strong>
-            ${pending.map((node) => `<div class="inline" style="justify-content:space-between;margin-top:.4rem"><span>${nodeLabel(node)} · ${esc(node.os)}</span>
+            ${pending.map((node) => `<div class="inline" style="justify-content:space-between;margin-top:.4rem"><span>${nodeLabel(node)} · ${esc(node.os)}
+              ${node.sas ? `<span class="tag">${t("pair.sas")} <b>${esc(node.sas)}</b></span>` : ""}</span>
               <span class="actions"><button class="btn btn-sm btn-primary" data-action="approve-node" data-id="${esc(node.id)}">${t("nodes.approve")}</button>
               <button class="btn btn-sm btn-danger" data-action="revoke-node" data-id="${esc(node.id)}">${t("nodes.revoke")}</button></span></div>`).join("")}
             <p class="muted">${t("home.approve_hint")}</p></div>` : ""}`,
@@ -79,6 +90,7 @@ export function renderHome(state) {
     <p class="muted">${t("home.subtitle")}</p>
   </div>
   ${lanWarn ? `<div class="notice info">${t("home.lan_bind_note", { host: esc(status.binds.control) })}</div>` : ""}
+  ${releaseNote}
   ${status.engine.id === "mock" ? `<div class="notice">${t("common.demo_warning")}</div>` : ""}
   <div class="steps">${steps.map((step, index) => `
     <div class="step ${step.done ? "done" : ""}">
@@ -87,10 +99,65 @@ export function renderHome(state) {
       <div class="step-actions"></div>
     </div>`).join("")}</div>
 
+  <div class="section-title"><h2>${t("home.nodes_title")}</h2>
+    <div class="actions"><button class="btn btn-sm" data-action="probe-nodes">${t("nodes.probe")}</button>
+    <a class="btn btn-sm" href="#/nodes">${t("home.open_nodes")}</a></div></div>
+  ${state.nodes.length ? `<div class="card table-wrap"><table>
+    <thead><tr><th>${t("nodes.name")}</th><th>${t("common.status")}</th><th>${t("nodes.gpu_vram")}</th>
+    <th>RTT</th><th>${t("nodes.engine")}</th></tr></thead>
+    <tbody>${state.nodes.map((node) => `
+      <tr>
+        <td><strong>${esc(node.name || node.id)}</strong>${node.is_local ? ` <span class="tag">${t("nodes.local")}</span>` : ""}<div class="muted mono">${esc(node.id)}</div></td>
+        <td>${pill(node.status)}<div class="muted">${esc(node.os)}/${esc(node.arch)}</div></td>
+        <td>${gpuText(node)}</td>
+        <td>${node.rtt_ms !== null && node.rtt_ms !== undefined ? `${fmtNum(node.rtt_ms)} ms` : `<span class="muted">${t("nodes.not_measured")}</span>`}</td>
+        <td>${node.engine ? esc(node.engine.id) : "—"}</td>
+      </tr>`).join("")}</tbody></table></div>
+    <p class="muted">${t("home.nodes_summary", { online: online.length, total: state.nodes.length })}</p>`
+    : `<div class="empty">${t("home.nodes_empty")}</div>`}
+
   <div class="section-title"><h2>${t("home.last_job")}</h2><a class="btn btn-sm" href="#/jobs">${t("nav.jobs")}</a></div>
   ${lastJob ? `<div class="card">${jobSummary(lastJob)}
       <div class="inline" style="margin-top:.6rem"><a class="btn btn-sm" href="#/jobs">${t("jobs.details")}</a>
       <button class="btn btn-sm" data-action="job-select" data-id="${esc(lastJob.id)}">${t("jobs.details")}</button></div>` : `<div class="empty">${t("home.no_job")}</div>`}`;
+}
+
+/**
+ * Barra statistiche compatta (parte alta, sempre visibile): nodi, job, modelli
+ * e i totali globali della flotta — RAM, VRAM e media matematica della latenza
+ * fra tutti i nodi misurati.
+ */
+export function renderStatsStrip(state) {
+  const status = state.status;
+  if (!status) return "";
+  const totals = status.totals || {};
+  const online = totals.nodes_online ?? (state.nodes || []).filter((n) => n.status === "online").length;
+  const total = totals.nodes_total ?? (state.nodes || []).length;
+  const rtt = totals.rtt_avg_ms;
+  const ram = totals.ram_total_gb
+    ? `${fmtGb(totals.ram_free_gb)} / ${fmtGb(totals.ram_total_gb)}`
+    : t("common.not_measured");
+  const vram = totals.vram_total_gb
+    ? `${fmtGb(totals.vram_free_gb)} / ${fmtGb(totals.vram_total_gb)}`
+    : t("common.not_measured");
+  const latency = rtt === null || rtt === undefined
+    ? t("common.not_measured")
+    : `${fmtNum(rtt)} ms`;
+  const items = [
+    { key: "nodes", label: t("stats.nodes"), value: `${online}/${total}`,
+      hint: t("stats.nodes_hint", { online, total }) },
+    { key: "jobs", label: t("stats.jobs"), value: String(totals.jobs_active ?? status.jobs?.active ?? 0) },
+    { key: "models", label: t("stats.models"), value: String(totals.models_installed ?? status.models?.installed ?? 0) },
+    { key: "ram", label: t("stats.ram"), value: ram, hint: t("stats.ram_hint") },
+    { key: "vram", label: t("stats.vram"), value: vram, hint: t("stats.vram_hint") },
+    { key: "latency", label: t("stats.latency"), value: latency,
+      hint: t("stats.latency_hint", { n: totals.rtt_samples ?? 0 }) },
+  ];
+  return items.map((item) => `
+    <span class="stat" data-stat="${esc(item.key)}"${item.hint ? ` title="${esc(item.hint)}"` : ""}>
+      <span class="stat-label">${esc(item.label)}</span>
+      <span class="stat-value">${esc(item.value)}</span>
+    </span>`).join("");
 }
 
 function jobSummary(job) {
@@ -127,11 +194,235 @@ export function renderNodes(state) {
   <div class="section-title"><h2>${t("nodes.title")}</h2>
     <div class="actions"><button class="btn" data-action="probe-nodes">${t("nodes.probe")}</button>
     <a class="btn" href="#/home">${t("home.enable_pairing")}</a></div></div>
+  ${state.status?.pairing?.auto_local !== false ? `<p class="muted">${t("home.pairing_auto_note")}</p>` : ""}
   <div class="card table-wrap"><table>
     <thead><tr><th>${t("nodes.name")}</th><th>${t("common.status")}</th><th>${t("nodes.gpu_vram")}</th>
     <th>${t("nodes.cpu_ram")}</th><th>RTT</th><th>${t("nodes.engine")}</th><th>${t("common.actions")}</th></tr></thead>
     <tbody>${rows}</tbody></table></div>
   <p class="muted">${t("nodes.footer_note")}</p>`;
+}
+
+/* ---------------------------------------------------------------- network -- */
+function meshCell(host) {
+  const mesh = host.meshai;
+  if (!mesh) {
+    if (host.known_node) {
+      return `<span class="pill pill-warn">${t("network.badge_pending")}</span>
+        <div class="muted">${esc(host.known_node.name || host.known_node.id)}</div>`;
+    }
+    return `<span class="pill pill-muted">${t("network.badge_inactive")}</span>`;
+  }
+  const roles = (mesh.roles || [mesh.role]).map((role) => t(`network.role_${role}`)).join(" + ");
+  const details = [];
+  if (mesh.version) details.push(`v${esc(mesh.version)}`);
+  if (mesh.engine) details.push(esc(mesh.engine));
+  if (mesh.paired === true) details.push(t("network.paired"));
+  if (mesh.paired === false) details.push(t("network.not_paired"));
+  return `<span class="pill pill-ok">${t("network.badge_active")}</span>
+    <span class="tag">${esc(roles)}</span>
+    <div class="muted">${details.join(" · ")}</div>`;
+}
+
+function hardwareCell(host) {
+  const known = host.known_node;
+  const rows = [];
+  if (known?.cpu) {
+    rows.push(
+      `${esc(known.cpu.model || "")}<div class="muted">${known.cpu.cores || "?"} core · ${t("network.ram")} ${fmtGb(known.ram_free_gb ?? known.cpu.ram_free_gb)}</div>`,
+    );
+  }
+  for (const gpu of known?.gpus || []) {
+    rows.push(`${esc(gpu.name || gpu.vendor)} · ${fmtGb(gpu.vram_total_gb)}`);
+  }
+  if (known?.os) rows.push(`<span class="muted">${esc(known.os)}/${esc(known.arch || "")}</span>`);
+  if (!rows.length) return `<span class="muted">${t("common.not_measured")}</span>`;
+  return rows.join("<br>");
+}
+
+function hostCell(host) {
+  const self = host.is_self ? ` <span class="tag">${t("network.self")}</span>` : "";
+  const name = host.hostname ? `<div class="muted">${esc(host.hostname)}</div>` : "";
+  const mac = host.mac ? `<div class="muted mono">${esc(host.mac)}</div>` : "";
+  return `<strong class="mono">${esc(host.ip)}</strong>${self}${name}${mac}`;
+}
+
+function latencyCell(host, fastest) {
+  if (host.latency_ms === null || host.latency_ms === undefined) {
+    return `<span class="muted">${t("common.not_measured")}</span>`;
+  }
+  const speed = fastest && fastest > 0
+    ? Math.max(3, Math.min(100, Math.round((fastest / host.latency_ms) * 100)))
+    : 100;
+  const probe = host.probe ? t(`network.probe_${host.probe}`) : "—";
+  return `<strong>${fmtNum(host.latency_ms, 1)} ms</strong>
+    <div class="progress" style="width:110px;margin:.25rem 0"><span style="width:${speed}%"></span></div>
+    <span class="tag">${probe}</span>`;
+}
+
+function stateCell(host) {
+  const known = host.known_node;
+  if (known) {
+    return `${pill(known.status)}${known.is_local ? ` <span class="tag">${t("nodes.local")}</span>` : ""}`;
+  }
+  return host.reachable ? pill("online") : pill("offline");
+}
+
+function scanSummary(scan) {
+  const summary = scan.summary || {};
+  const fastest = summary.fastest;
+  const cards = [
+    [t("network.summary_hosts"), String(summary.hosts_total ?? 0)],
+    [t("network.summary_reachable"), String(summary.reachable ?? 0)],
+    [t("network.summary_meshai"), String(summary.meshai_active ?? 0)],
+    [t("network.summary_fastest"), fastest ? `${esc(fastest.ip)} · ${fmtNum(fastest.latency_ms, 1)} ms` : "—"],
+    [t("network.summary_duration"), `${Math.round(scan.duration_ms ?? 0)} ms`],
+    [t("network.summary_time"), fmtTime(scan.scanned_at)],
+  ];
+  return `<div class="grid">${cards.map(([label, value]) => `
+    <div class="card"><div class="muted">${esc(label)}</div>
+    <div style="font-size:1.25rem;font-weight:700">${value}</div></div>`).join("")}</div>`;
+}
+
+/* --------------------------------------------------------- availability -- */
+function availabilityResources(item) {
+  const cpu = item.cpu || (item.resources || {}).cpu || null;
+  const gpus = item.gpus || (item.resources || {}).gpus || [];
+  const ram = cpu ? cpu.ram_free_gb : (item.resources || {}).ram_free_gb;
+  const rows = [];
+  if (cpu) {
+    rows.push(
+      `${esc(cpu.model || "CPU")}<div class="muted">${cpu.cores || "?"} core · ${t("network.ram")} ${fmtGb(ram)}</div>`,
+    );
+  } else {
+    rows.push(`<span class="muted">${t("availability.resources_unknown")}</span>`);
+  }
+  for (const gpu of gpus) {
+    rows.push(`${esc(gpu.name || gpu.vendor)} · ${fmtGb(gpu.vram_total_gb)}`);
+  }
+  return rows.join("<br>");
+}
+
+function availabilityRow(item, kind) {
+  const role = item.role || (kind === "paired" ? "node" : "peer");
+  const name = item.name || item.node_id || "—";
+  const tags = [`<span class="tag">${t(`availability.role_${role}`)}</span>`];
+  if (item.source) tags.push(`<span class="tag">${t(`availability.source_${item.source}`)}</span>`);
+  const version = item.app_version || item.version;
+  if (version) tags.push(`<span class="tag">v${esc(version)}</span>`);
+  const peerRelease = item.release && (item.release.version || item.release.latest);
+  if (peerRelease) tags.push(`<span class="tag">release ${esc(peerRelease)}</span>`);
+  const status = kind === "paired"
+    ? pill(item.status || "offline")
+    : (item.accepting_jobs
+      ? `<span class="pill pill-ok">${t("availability.accepting")}</span>`
+      : `<span class="pill pill-muted">${t("availability.busy")}</span>`);
+  const seen = kind === "paired"
+    ? (item.rtt_ms !== null && item.rtt_ms !== undefined ? `${fmtNum(item.rtt_ms)} ms` : "—")
+    : (item.age_s !== undefined && item.age_s !== null ? t("availability.age", { s: item.age_s }) : "—");
+  return `<tr>
+    <td><strong>${esc(name)}</strong><div class="muted mono">${esc(item.node_id || "")}</div>${tags.join(" ")}</td>
+    <td>${availabilityResources(item)}</td>
+    <td>${status}</td>
+    <td>${seen}</td>
+  </tr>`;
+}
+
+function availabilitySection(state) {
+  const availability = state.availability;
+  if (!availability) return "";
+  const mesh = availability.mesh || {};
+  const counts = availability.counts || {};
+  const title = `<div class="section-title"><h2>${t("availability.title")}</h2>
+    <span class="muted">${availability.updated_at ? `${t("availability.updated")} ${fmtTime(availability.updated_at)}` : ""}</span></div>`;
+  if (!availability.enabled) {
+    return `${title}<div class="notice">${t("availability.disabled")}</div>`;
+  }
+  const status = mesh.listening
+    ? `<span class="pill pill-ok">${t("availability.listening")}</span>`
+    : `<span class="pill pill-warn">${t("availability.send_only")}</span>`;
+  const cards = [
+    [t("availability.peers_beacon"), String(counts.peers ?? 0)],
+    [t("availability.nodes_paired"), String(counts.nodes ?? 0)],
+    [t("availability.reachable"), String(counts.reachable_nodes ?? 0)],
+    [t("availability.channel"), `UDP ${mesh.port ?? "—"} · ${mesh.interval_s ?? "—"} s`],
+  ];
+  const rows = [
+    ...(availability.peers || []).map((peer) => availabilityRow(peer, "beacon")),
+    ...(availability.nodes || []).map((node) => availabilityRow(node, "paired")),
+  ].join("");
+  return `${title}
+  <div class="card">
+    <div class="card-head"><h3>${t("availability.self_title")}</h3>${status}</div>
+    <p class="muted">${t("availability.note")}</p>
+  </div>
+  <div class="grid" style="margin-top:.75rem">${cards.map(([label, value]) => `
+    <div class="card card-soft"><div class="muted">${esc(label)}</div>
+    <div style="font-size:1.25rem;font-weight:700">${value}</div></div>`).join("")}</div>
+  ${rows
+    ? `<div class="card table-wrap" style="margin-top:1rem"><table>
+      <thead><tr><th>${t("availability.peer")}</th><th>${t("network.hardware")}</th>
+      <th>${t("network.state")}</th><th>${t("availability.seen")}</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+    : `<div class="empty" style="margin-top:1rem">${t("availability.empty")}</div>`}`;
+}
+
+export function renderNetwork(state) {
+  if (!state.status) return offlineCard();
+  const scan = state.scan;
+  const scanning = Boolean(state.scanning);
+  const scanButton = `<button class="btn btn-primary" data-action="scan-network" ${scanning ? "disabled" : ""}>${scanning ? t("network.scanning") : t("network.scan")}</button>`;
+  const intro = `<div class="notice info">${t("network.intro")}</div>`;
+  if (!scan) {
+    return `
+    <div class="section-title"><h2>${t("network.title")}</h2><div class="actions">${scanButton}</div></div>
+    ${intro}
+    <div class="card"><div class="empty">${t("network.empty")}
+      <p class="muted">${t("network.empty_hint")}</p>${scanning ? "" : scanButton}</div></div>
+    ${availabilitySection(state)}`;
+  }
+  const hosts = scan.hosts || [];
+  const reachable = hosts.filter((host) => host.reachable);
+  const unreachable = hosts.length - reachable.length;
+  const visible = state.showUnreachable ? hosts : reachable;
+  const latencies = reachable
+    .map((host) => host.latency_ms)
+    .filter((value) => typeof value === "number");
+  const fastest = latencies.length ? Math.min(...latencies) : null;
+  const networks = scan.networks || [];
+  const rows = visible.map((host, index) => `
+    <tr>
+      <td class="muted">${index + 1}</td>
+      <td>${hostCell(host)}</td>
+      <td>${latencyCell(host, fastest)}</td>
+      <td>${meshCell(host)}</td>
+      <td>${hardwareCell(host)}</td>
+      <td>${stateCell(host)}</td>
+    </tr>`).join("");
+  return `
+  <div class="section-title"><h2>${t("network.title")}</h2><div class="actions">${scanButton}</div></div>
+  ${intro}
+  ${scanSummary(scan)}
+  ${availabilitySection(state)}
+  <div class="card" style="margin-top:1rem">
+    <div class="card-head"><h3>${t("network.networks_title")}</h3>
+      <span class="muted">${t("network.order_note")}</span></div>
+    ${networks.length
+      ? networks.map((network) => `<div class="inline" style="justify-content:space-between">
+          <span><span class="mono">${esc(network.cidr)}</span>
+          ${network.iface ? `<span class="muted">· ${esc(network.iface)}</span>` : ""}</span>
+          <span class="muted">${t("network.network_entry", { n: network.hosts })}${network.truncated ? ` <span class="tag">${t("network.truncated")}</span>` : ""}</span>
+        </div>`).join("")
+      : `<div class="empty">${t("network.networks_none")}</div>`}
+    ${scan.note ? `<p class="muted">${esc(scan.note)}</p>` : ""}
+  </div>
+  <div class="section-title"><h2>${t("network.hosts_title")}</h2>
+    <div class="actions">${unreachable ? `<button class="btn btn-sm" data-action="toggle-unreachable">${state.showUnreachable ? t("network.hide_unreachable") : t("network.show_unreachable", { n: unreachable })}</button>` : ""}</div></div>
+  ${visible.length ? `<div class="card table-wrap"><table>
+    <thead><tr><th>${t("network.rank")}</th><th>${t("network.host")}</th><th>${t("network.latency")}</th>
+    <th>${t("network.meshai")}</th><th>${t("network.hardware")}</th><th>${t("network.state")}</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`
+    : `<div class="empty">${scanning ? t("network.scanning") : t("network.no_reachable")}</div>`}
+  <p class="muted">${t("network.footer_note")}</p>`;
 }
 
 /* ----------------------------------------------------------------- models -- */
@@ -452,6 +743,7 @@ function pageRefresh(page) { emit("refresh", { page }); }
 export const renderers = {
   home: renderHome,
   nodes: renderNodes,
+  network: renderNetwork,
   models: renderModels,
   chat: renderChat,
   jobs: renderJobs,
@@ -502,6 +794,29 @@ export const actions = {
     const result = await api("/api/nodes/probe", { method: "POST" });
     toast(t("nodes.probe_done", { n: result.probed.length }));
     pageRefresh("nodes");
+  },
+  "scan-network": async () => {
+    const { state } = await import("./core.js");
+    if (state.scanning) return;
+    state.scanning = true;
+    emit("render");
+    try {
+      state.scan = await api("/api/network/scan", { method: "POST", body: {}, timeout: 180000 });
+      const summary = state.scan.summary || {};
+      toast(t("network.scan_done", {
+        n: summary.hosts_total ?? 0,
+        r: summary.reachable ?? 0,
+        m: summary.meshai_active ?? 0,
+      }));
+    } finally {
+      state.scanning = false;
+      emit("render");
+    }
+  },
+  "toggle-unreachable": async () => {
+    const { state } = await import("./core.js");
+    state.showUnreachable = !state.showUnreachable;
+    emit("render");
   },
   "model-tab": async (element) => {
     const { state } = await import("./core.js");

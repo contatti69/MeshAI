@@ -5,7 +5,9 @@ avviene all'avvio con messaggi chiari (`E_VALIDATION`). Nessun segreto nel file:
 le PSK stanno in `node_secrets` nel DB cifrato (vedi `secrets.py`).
 
 La GUI e' **sempre** su loopback; il control plane puo' stare sull'interfaccia
-privata della LAN (modalita' `lan`) ma mai su `0.0.0.0`.
+privata della LAN (modalita' `lan`). Il bind generico `0.0.0.0` del solo control
+plane e' consentito unicamente con `network.allow_generic_bind = true` (opt-in
+esplicito per i nodi remoti, es. Tailscale); resta vietato di default (cap. 4.1).
 """
 
 from __future__ import annotations
@@ -16,7 +18,13 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from .errors import MeshError
 from .paths import Paths, atomic_write_text, resolve_paths
@@ -56,6 +64,17 @@ class NetworkSection(BaseModel):
     api_key: str = ""
     #: consente di forzare il bind loopback anche in modalita' lan (privacy)
     lan_enabled: bool = True
+    #: opt-in ESPLICITO per il bind generico del solo control plane
+    #: (`control_host = "0.0.0.0"`). Serve ai nodi remoti (es. Tailscale) e
+    #: resta vietato di default (cap. 4.1). La GUI resta sempre su loopback.
+    allow_generic_bind: bool = False
+    #: rete di disponibilita' in LAN: ogni istanza annuncia con un beacon UDP le
+    #: proprie risorse e ascolta quelle degli altri peer MeshAI. Contiene solo
+    #: dati hardware/stato (mai prompt, modelli o PSK) e resta nella LAN.
+    availability: bool = True
+    availability_port: int = 8792
+    availability_interval_s: int = 5
+    availability_ttl_s: int = 20
     #: heartbeat del nodo e soglia di rilevamento caduta (cap. 16: <= 30 s)
     heartbeat_interval_s: int = 5
     node_timeout_s: int = 15
@@ -100,12 +119,24 @@ class NetworkSection(BaseModel):
             raise ValueError(
                 f"host non valido: {value!r} (usa 'loopback', 'lan' o un IP)"
             ) from exc
-        if str(ipaddress.ip_address(host)) == "0.0.0.0":
-            raise ValueError(
-                "0.0.0.0 e' vietato: scegli l'interfaccia privata o 'lan' "
-                "(nessun bind generico, cap. 4.1)"
-            )
         return host
+
+    @model_validator(mode="after")
+    def _generic_bind_needs_optin(self) -> "NetworkSection":
+        """`0.0.0.0` solo per il control plane e solo con opt-in esplicito."""
+        if self.control_host == "0.0.0.0" or self.node_host == "0.0.0.0":
+            if self.node_host == "0.0.0.0":
+                raise ValueError(
+                    "0.0.0.0 e' vietato per il nodo: scegli l'interfaccia "
+                    "privata o 'lan' (cap. 4.1)"
+                )
+            if not self.allow_generic_bind:
+                raise ValueError(
+                    "0.0.0.0 e' vietato di default (cap. 4.1): per esporre il "
+                    "control plane ai nodi remoti imposta "
+                    "network.allow_generic_bind = true"
+                )
+        return self
 
     @field_validator(*_PORT_FIELDS)
     @classmethod
@@ -128,9 +159,90 @@ class NetworkSection(BaseModel):
             raise ValueError("rpc_port_count deve stare tra 1 e 200")
         return int(value)
 
+    @field_validator("availability_port")
+    @classmethod
+    def _availability_port_range(cls, value: int) -> int:
+        if not 1024 <= int(value) <= 65535:
+            raise ValueError("availability_port fuori range (1024-65535)")
+        return int(value)
+
+    @field_validator("availability_interval_s")
+    @classmethod
+    def _availability_interval(cls, value: int) -> int:
+        if not 1 <= int(value) <= 120:
+            raise ValueError("availability_interval_s deve stare tra 1 e 120")
+        return int(value)
+
+    @field_validator("availability_ttl_s")
+    @classmethod
+    def _availability_ttl(cls, value: int) -> int:
+        if not 5 <= int(value) <= 600:
+            raise ValueError("availability_ttl_s deve stare tra 5 e 600")
+        return int(value)
+
+    @model_validator(mode="after")
+    def _availability_ttl_needs_margin(self) -> "NetworkSection":
+        """Il TTL deve coprire almeno due intervalli, altrimenti i peer oscillano."""
+        if self.availability and self.availability_ttl_s < self.availability_interval_s * 2:
+            raise ValueError(
+                "availability_ttl_s deve essere almeno il doppio di "
+                "availability_interval_s (altrimenti i peer sembrano sparire)"
+            )
+        return self
+
     def rpc_ports(self) -> range:
         """Intervallo delle porte del data plane RPC (cap. 4.1)."""
         return range(self.rpc_base_port, self.rpc_base_port + self.rpc_port_count)
+
+
+class PairingSection(BaseModel):
+    """Accoppiamento: **automatico in locale**, a **codice solo per il remoto**.
+
+    Un nodo raggiungibile dallo stesso PC (loopback) o dalla stessa LAN privata
+    dell'hub viene autenticato subito, senza codice e senza approvazione manuale:
+    la rete locale e' il perimetro fidato dichiarato dal progetto. I collegamenti
+    che arrivano da fuori (Internet/Tailscale/VPN, GUI web remota) passano invece
+    dal codice a 8 cifre con TTL, tentativi limitati, fingerprint e conferma SAS.
+    """
+
+    #: autenticazione automatica per i nodi locali (stesso PC o stessa LAN)
+    auto_local: bool = True
+    #: validita' del codice a 8 cifre usato SOLO per i collegamenti remoti
+    code_ttl_s: int = 300
+    #: tentativi massimi sul codice attivo prima di invalidarlo
+    max_attempts: int = 5
+    #: un nodo remoto deve essere approvato dal proprietario dopo la SAS
+    require_approval_remote: bool = True
+    #: reti fidate aggiuntive considerate locali (es. 192.168.0.0/16 o tailnet)
+    extra_local_cidrs: list[str] = Field(default_factory=list)
+
+    @field_validator("code_ttl_s")
+    @classmethod
+    def _code_ttl(cls, value: int) -> int:
+        if not 30 <= int(value) <= 3600:
+            raise ValueError("pairing.code_ttl_s deve stare tra 30 e 3600 secondi")
+        return int(value)
+
+    @field_validator("max_attempts")
+    @classmethod
+    def _max_attempts(cls, value: int) -> int:
+        if not 1 <= int(value) <= 20:
+            raise ValueError("pairing.max_attempts deve stare tra 1 e 20")
+        return int(value)
+
+    @field_validator("extra_local_cidrs")
+    @classmethod
+    def _cidrs(cls, value: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for item in value:
+            try:
+                network = ipaddress.ip_network(str(item).strip(), strict=False)
+            except ValueError as exc:
+                raise ValueError(f"pairing.extra_local_cidrs non valido: {item!r}") from exc
+            if network.version != 4:
+                raise ValueError(f"pairing.extra_local_cidrs: solo IPv4 ({item!r})")
+            normalized.append(str(network))
+        return normalized
 
 
 class EngineSection(BaseModel):
@@ -199,6 +311,36 @@ class SharingSection(BaseModel):
         return value
 
 
+class FailoverSection(BaseModel):
+    """Hub attivo + hub di riserva (failover fra hub della stessa LAN).
+
+    Regola: vince la `priority` piu' alta (a parita', il `node_id` piu' piccolo).
+    Lo standby subentra se il primary sparisce per `absent_s`; il primary cede
+    il ruolo solo se un hub migliore resta vivo per `stable_s` (niente lampeggi).
+    Un hub di versione precedente (senza blocco `failover`) vale
+    `legacy_peer_priority`: resta l'hub attivo finche' e' vivo.
+    """
+
+    #: failover attivo (spegnendolo l'hub si dichiara sempre primary)
+    enabled: bool = True
+    #: priorita' di questo hub: piu' alta = piu' importante (PC = 200, riserva = 100)
+    priority: int = Field(default=100, ge=0, le=1000)
+    #: secondi di assenza del primary prima che lo standby subentri
+    absent_s: float = Field(default=15.0, ge=3.0, le=600.0)
+    #: secondi in cui un hub migliore deve restare vivo per far cedere il primary
+    stable_s: float = Field(default=15.0, ge=3.0, le=600.0)
+    #: prima attivazione (nessun altro hub in LAN): attesa ridotta
+    startup_grace_s: float = Field(default=12.0, ge=1.0, le=600.0)
+    #: heartbeat falliti per cosi' tanti secondi -> il nodo cerca un altro hub
+    node_switch_s: float = Field(default=20.0, ge=5.0, le=600.0)
+    #: il nodo torna all'hub migliore quando questo riappare
+    switch_back: bool = True
+    #: priorita' attribuita a un hub che non annuncia il blocco `failover`
+    legacy_peer_priority: int = Field(default=200, ge=0, le=1000)
+    #: hub di riserva noti al nodo (oltre alla scoperta automatica in LAN)
+    hub_urls: list[str] = Field(default_factory=list)
+
+
 class FederationSection(BaseModel):
     """Configurazione della Parte II. Presente ma **spenta e non implementata**."""
 
@@ -236,13 +378,29 @@ class FederationSection(BaseModel):
         return host
 
 
+class UpdatesSection(BaseModel):
+    """Aggiornamenti automatici dei nodi quando l'hub pubblica una release."""
+
+    #: `announce` solo avviso; `stage` scarica e verifica; `install` installa il
+    #: wheel e richiede il riavvio del nodo (mai artefatti non verificati)
+    mode: Literal["announce", "stage", "install"] = "stage"
+    check_on_heartbeat: bool = True
+    #: uno sha256 e' sempre obbligatorio per applicare un aggiornamento
+    require_sha256: bool = True
+    #: riavvia il nodo appena e' inattivo dopo un'installazione
+    restart_when_idle: bool = False
+
+
 class Config(BaseModel):
     version: int = CONFIG_VERSION
     app: AppSection = Field(default_factory=AppSection)
     network: NetworkSection = Field(default_factory=NetworkSection)
     engine: EngineSection = Field(default_factory=EngineSection)
+    pairing: PairingSection = Field(default_factory=PairingSection)
     storage: StorageSection = Field(default_factory=StorageSection)
     sharing: SharingSection = Field(default_factory=SharingSection)
+    updates: UpdatesSection = Field(default_factory=UpdatesSection)
+    failover: FailoverSection = Field(default_factory=FailoverSection)
     federation: FederationSection = Field(default_factory=FederationSection)
 
 

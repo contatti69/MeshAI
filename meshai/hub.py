@@ -3,10 +3,15 @@
 Un unico contenitore (`HubServices`) che l'API, la CLI e i test condividono.
 Qui si decide anche il **bind** dei servizi: GUI sempre loopback, control plane e
 HTTP nodo sull'interfaccia privata solo in modalita' `lan` (mai `0.0.0.0`).
+
+Nella **rete locale** l'hub autentica i nodi MeshAI che rileva senza codice
+(vedi `_on_availability_peer` e `auto_pair_node`); il codice resta per i
+collegamenti remoti (`PairingManager.pair_node`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import time
@@ -18,7 +23,9 @@ from . import APP_NAME, PROTOCOL_VERSION, __version__
 from .config import Config, effective_engine_dir, effective_models_dir, save_config
 from .db import Database, utcnow_iso
 from .engine.packs import detect_engine, installed_packs, verify_pack
+from .errors import MeshError
 from .hardware import build_manifest
+from .localnet import hub_control_url, hub_local_addresses
 from .logging_setup import get_logger
 from .metrics import MetricsCollector
 from .models import EngineInfo
@@ -29,11 +36,14 @@ from .platform import is_loopback, private_ip, resolve_bind_host, run_command
 from .registry import NodeRegistry
 from .secrets import SecretStore
 from .transport import NodeClient
+from .updates import ReleaseStore, is_newer, update_notice
 from .watchdog import Watchdog
 
 logger = get_logger("meshai.hub")
 
 LOCAL_NODE_ID = "local-hub"
+#: attesa minima fra due tentativi di auto-accoppiamento verso lo stesso nodo
+AUTO_PAIR_COOLDOWN_S = 60.0
 
 
 def resolve_binds(config: Config) -> dict[str, str]:
@@ -77,7 +87,16 @@ class HubServices:
     local_node_id: str = LOCAL_NODE_ID
     #: task di download modelli in corso (id -> asyncio.Task)
     download_tasks: dict[str, Any] = field(default_factory=dict)
+    #: rete di disponibilita' (AvailabilityMesh, avviata nel lifespan dell'app)
+    availability: Any = None
+    #: archivio delle release pubblicate in LAN (ReleaseStore)
+    releases: Any = None
+    #: elezione hub attivo/riserva (failover.py) e task che la aggiorna
+    election: Any = None
+    _failover_task: Any = None
     _probe_done: bool = False
+    #: ultimo tentativo di auto-accoppiamento per nodo (host -> monotonic)
+    _auto_pair_attempts: dict[str, float] = field(default_factory=dict)
 
     # -- stato ---------------------------------------------------------------
     def uptime_s(self) -> float:
@@ -158,6 +177,11 @@ class HubServices:
             },
             "models": {"installed": len(models), "ids": [record.id for record in models]},
             "watchdog": self.watchdog.status(),
+            "availability": self.availability_summary(),
+            "pairing": self.pairing_summary(),
+            "failover": self.failover_view(),
+            "totals": self.cluster_totals(),
+            "release": self.release_summary(),
             "warnings": warnings,
             "paths": {
                 "data_dir": str(self.paths.data_dir),
@@ -165,6 +189,47 @@ class HubServices:
                 "logs_dir": str(self.paths.logs_dir),
                 "reports_dir": str(self.paths.reports_dir),
             },
+        }
+
+    def cluster_totals(self) -> dict[str, Any]:
+        """Numeri globali della flotta: RAM, VRAM e latenza media fra i nodi.
+
+        Somme sui soli nodi **online** (dati reali dal manifest/heartbeat), media
+        aritmetica degli RTT misurati dal probe. Nessun valore inventato: i campi
+        non misurati restano `None` (RT5).
+        """
+        from .registry import node_view
+
+        views = [node_view(node) for node in self.registry.list_nodes()]
+        online = [view for view in views if view.get("status") == "online"]
+        ram_total = ram_free = vram_total = vram_free = 0.0
+        rtts: list[float] = []
+        with_gpu = 0
+        for view in online:
+            cpu = view.get("cpu") or {}
+            ram_total += float(cpu.get("ram_total_gb") or 0.0)
+            ram_free += float(cpu.get("ram_free_gb") or view.get("ram_free_gb") or 0.0)
+            gpus = view.get("gpus") or []
+            if gpus:
+                with_gpu += 1
+            for gpu in gpus:
+                vram_total += float(gpu.get("vram_total_gb") or 0.0)
+                vram_free += float(gpu.get("vram_free_gb") or 0.0)
+            rtt = view.get("rtt_ms")
+            if isinstance(rtt, (int, float)):
+                rtts.append(float(rtt))
+        return {
+            "nodes_total": len(views),
+            "nodes_online": len(online),
+            "nodes_with_gpu": with_gpu,
+            "ram_total_gb": round(ram_total, 2) if ram_total else None,
+            "ram_free_gb": round(ram_free, 2) if ram_total else None,
+            "vram_total_gb": round(vram_total, 2) if vram_total else None,
+            "vram_free_gb": round(vram_free, 2) if vram_total else None,
+            "rtt_avg_ms": round(sum(rtts) / len(rtts), 2) if rtts else None,
+            "rtt_samples": len(rtts),
+            "jobs_active": len(self.jobs.active_jobs()),
+            "models_installed": len(self.models.installed()),
         }
 
     def acknowledge_onboarding(self) -> None:
@@ -209,7 +274,19 @@ class HubServices:
             )
             raise MeshError("E_VALIDATION", detail=details) from exc
         restart_fields = {
-            "network": {"gui_port", "control_port", "control_host", "node_port", "node_host", "lan_enabled"},
+            "network": {
+                "gui_port",
+                "control_port",
+                "control_host",
+                "node_port",
+                "node_host",
+                "lan_enabled",
+                "allow_generic_bind",
+                "availability",
+                "availability_port",
+                "availability_interval_s",
+                "availability_ttl_s",
+            },
             "engine": {"backend", "engine_dir"},
         }
         restart = False
@@ -221,6 +298,8 @@ class HubServices:
                     restart = True
         save_config(new_config, self.paths)
         self.config = new_config
+        # il pairing deve vedere subito le nuove impostazioni (auto/codice)
+        self.pairing.config = new_config
         self.db.add_event("settings_updated", {"restart_required": restart})
         if new_config.federation.enabled:
             self.db.execute(
@@ -248,6 +327,745 @@ class HubServices:
             results.append({"node_id": node.id, "rtt_ms": rtt, "mbps": mbps})
         self._probe_done = True
         return results
+
+    async def scan_network(
+        self,
+        *,
+        cidrs: list[str] | None = None,
+        timeout_ms: int = 350,
+        concurrency: int = 128,
+        icmp: bool = True,
+        resolve_names: bool = True,
+        max_hosts: int = 1024,
+    ) -> dict[str, Any]:
+        """Scansiona la LAN, riconosce MeshAI e annota i nodi gia' accoppiati.
+
+        La misura e' reale (TCP/ICMP); per gli host che il registro conosce si
+        aggiunge `known_node` con il manifest completo gia' sincronizzato, cosi'
+        la GUI mostra l'hardware senza dover contattare il nodo.
+        """
+        from .errors import MeshError
+        from .lanscan import scan_network as _scan_network
+        from .registry import node_view
+
+        try:
+            result = await _scan_network(
+                cidrs=cidrs,
+                node_port=int(self.config.network.node_port),
+                control_port=int(self.config.network.control_port),
+                timeout_ms=timeout_ms,
+                concurrency=concurrency,
+                icmp=icmp,
+                resolve_names=resolve_names,
+                max_hosts=max_hosts,
+            )
+        except ValueError as exc:  # CIDR non valido o IPv6
+            raise MeshError("E_VALIDATION", detail=str(exc)) from exc
+
+        known: dict[str, Any] = {}
+        for node in self.registry.list_nodes():
+            if node.manifest is not None and node.manifest.network.private_ip:
+                known[str(node.manifest.network.private_ip)] = node
+        for host in result.get("hosts", []):
+            node = known.get(host["ip"])
+            if node is not None:
+                host["known_node"] = node_view(node)
+        result["known_nodes"] = len(known)
+
+        # dopo la scansione i peer MeshAI entrano nella rete di disponibilita'
+        if self.availability is not None:
+            seeded = await self.availability.absorb_scan(
+                result.get("hosts", []),
+                node_port=int(self.config.network.node_port),
+                control_port=int(self.config.network.control_port),
+            )
+            result["availability_seeded"] = seeded
+
+        summary = result.get("summary") or {}
+        self.db.add_event(
+            "network_scan",
+            {
+                "hosts": summary.get("hosts_total", 0),
+                "reachable": summary.get("reachable", 0),
+                "meshai_active": summary.get("meshai_active", 0),
+                "duration_ms": result.get("duration_ms"),
+            },
+        )
+        return result
+
+    # -- rete di disponibilita' ----------------------------------------------
+    def availability_node_id(self) -> str:
+        """ID univoco della macchina nella rete di disponibilità.
+
+        Se ogni hub usasse `local-hub` (l'id interno del nodo locale) due hub
+        della stessa LAN si scambierebbero per se stessi e non si vedrebbero mai;
+        qui si aggiunge un suffisso derivato dall'hostname.
+        """
+        import re
+
+        host = re.sub(r"[^a-z0-9]+", "-", socket.gethostname().lower()).strip("-")
+        return f"{self.local_node_id}-{host or 'host'}"[:80]
+
+    async def start_availability(self) -> Any:
+        """Avvia il beacon UDP e l'ascolto dei peer (chiamato dal lifespan)."""
+        if not self.config.network.availability:
+            self.availability = None
+            return None
+        from .availability import AvailabilityMesh
+
+        mesh = AvailabilityMesh(
+            role="hub",
+            node_id=self.availability_node_id(),
+            snapshot_provider=self.availability_snapshot,
+            port=int(self.config.network.availability_port),
+            interval_s=float(self.config.network.availability_interval_s),
+            ttl_s=float(self.config.network.availability_ttl_s),
+            on_peer_update=self._on_availability_peer,
+        )
+        await mesh.start()
+        self.availability = mesh
+        return mesh
+
+    async def stop_availability(self) -> None:
+        if self.availability is not None:
+            await self.availability.stop()
+            self.availability = None
+
+    def _on_availability_peer(self, event: str, peer: dict[str, Any]) -> None:
+        """Registra gli aggiornamenti dei peer e, se locali, li autentica.
+
+        E' il punto in cui l'app "rileva un nuovo nodo": appena la rete di
+        disponibilita' vede un nodo MeshAI nella LAN **non ancora accoppiato**,
+        l'hub gli chiede di collegarsi (il nodo risponde e viene autenticato
+        senza codice dal control plane). Il codice resta solo per il remoto.
+        """
+        try:
+            self.db.add_event(
+                f"availability_peer_{event}",
+                {
+                    "node_id": peer.get("node_id"),
+                    "role": peer.get("role"),
+                    "source": peer.get("source"),
+                },
+                actor="availability",
+            )
+        except Exception:  # pragma: no cover - il DB non deve fermare il beacon
+            logger.debug("evento peer disponibilita' non registrato", exc_info=True)
+        if event == "up":
+            try:
+                scheduled = self.schedule_auto_pair(peer)
+                if scheduled:
+                    logger.info(
+                        "nodo locale rilevato: avvio autenticazione automatica",
+                        extra={
+                            "component": "pairing",
+                            "node_id": peer.get("node_id"),
+                            "detail": {"address": peer.get("address")},
+                        },
+                    )
+            except Exception:  # pragma: no cover - best effort
+                logger.warning("auto-accoppiamento del peer non avviato", exc_info=True)
+
+    # -- accoppiamento automatico in locale ----------------------------------
+    def pairing_summary(self) -> dict[str, Any]:
+        """Come l'hub sta gestendo l'autenticazione (per API/GUI/CLI)."""
+        return {
+            "auto_local": self.pairing.auto_local,
+            "mode": "auto-local" if self.pairing.auto_local else "code",
+            "local_addresses": list(self.pairing.local_addresses),
+            "extra_local_cidrs": list(self.pairing.extra_local_cidrs),
+            "code_ttl_s": self.pairing.code_ttl_s,
+            "max_attempts": self.pairing.max_attempts,
+            "remote_requires_code": True,
+            "remote_requires_approval": self.pairing.require_approval_remote,
+            "note": (
+                "I nodi MeshAI dello stesso PC o della stessa LAN si autenticano "
+                "da soli, senza codice. Il codice a 8 cifre serve ai collegamenti "
+                "remoti (web/Internet/VPN)."
+            ),
+        }
+
+    def _node_known(self, node_id: str) -> bool:
+        if not node_id:
+            return False
+        row = self.db.query_one("SELECT id FROM nodes WHERE id=?", (node_id,))
+        return row is not None
+
+    def _auto_pair_skip(self, peer: dict[str, Any], reason: str) -> bool:
+        logger.debug(
+            "auto-accoppiamento non avviato per %s: %s",
+            peer.get("node_id"),
+            reason,
+        )
+        return False
+
+    def _local_pair_host(self, peer: dict[str, Any]) -> str | None:
+        """Indirizzo con cui raggiungere un nodo locale: annunciato, poi sorgente.
+
+        Il nodo dichiara in `network.private_ip` l'interfaccia su cui ascolta;
+        l'indirizzo sorgente del beacon può essere un'altra interfaccia della
+        stessa macchina (es. virtuale Hyper-V/WSL) e non va usato per contattarlo.
+        Si accetta il primo indirizzo **locale per l'hub**; `None` = remoto.
+        """
+        network = peer.get("network") or {}
+        declared = str(network.get("private_ip") or "").strip()
+        source = str(peer.get("address") or "").strip()
+        for candidate in (declared, source):
+            if candidate and self.pairing.is_local_client(candidate):
+                return candidate
+        return None
+
+    def schedule_auto_pair(self, peer: dict[str, Any]) -> bool:
+        """Avvia (una volta, con cooldown) il collegamento di un nodo locale.
+
+        Sicurezze: solo peer con ruolo `node`, solo se **non gia' accoppiati**
+        (il beacon dichiara `paired`), solo su indirizzi locali/fidati, cooldown
+        per nodo per non generare traffico ripetuto. La fiducia vera resta
+        all'`hello`: l'hub accetta la PSK automatica solo se il client TCP arriva
+        da un indirizzo locale.
+        """
+        if not self.pairing.auto_local:
+            return self._auto_pair_skip(peer, "pairing.auto_local disattivato")
+        if str(peer.get("role") or "") != "node":
+            return self._auto_pair_skip(peer, f"ruolo {peer.get('role')!r}")
+        if bool(peer.get("paired")):
+            return self._auto_pair_skip(peer, "peer gia' accoppiato")
+        node_id = str(peer.get("node_id") or "")
+        if node_id and self._node_known(node_id):
+            return self._auto_pair_skip(peer, "nodo gia' noto all'hub")
+        host = self._local_pair_host(peer)
+        if not host:
+            network = peer.get("network") or {}
+            return self._auto_pair_skip(
+                peer,
+                "host non locale: "
+                f"{peer.get('address')!r}/{network.get('private_ip')!r}",
+            )
+        ports = peer.get("http_ports") or {}
+        try:
+            port = int(ports.get("node") or self.config.network.node_port)
+        except (TypeError, ValueError):
+            port = int(self.config.network.node_port)
+        key = node_id or host
+        now = time.monotonic()
+        last = self._auto_pair_attempts.get(key, 0.0)
+        if last and now - last < AUTO_PAIR_COOLDOWN_S:
+            return self._auto_pair_skip(peer, "cooldown")
+        self._auto_pair_attempts[key] = now
+        try:
+            asyncio.get_running_loop().create_task(
+                self._auto_pair_peer(host, port, expected_node_id=node_id),
+                name=f"meshai-autopair-{node_id or host}",
+            )
+        except RuntimeError:  # pragma: no cover - nessun loop attivo (CLI/test)
+            return False
+        return True
+
+    async def _auto_pair_peer(
+        self,
+        host: str,
+        port: int,
+        *,
+        expected_node_id: str = "",
+        source: str = "availability",
+    ) -> dict[str, Any]:
+        """Chiede al nodo rilevato di accoppiarsi (il nodo chiama l'hub)."""
+        import httpx
+
+        node_url = f"http://{host}:{int(port)}"
+        hub_url = hub_control_url(self.binds, self.config.network.control_port)
+        result: dict[str, Any] = {
+            "ok": False,
+            "node_url": node_url,
+            "hub_url": hub_url,
+            "expected_node_id": expected_node_id,
+            "source": source,
+            "status_code": None,
+            "detail": "",
+        }
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                response = await client.post(
+                    f"{node_url}/node/pair",
+                    json={"auto": True, "hub_url": hub_url},
+                )
+            result["status_code"] = response.status_code
+            try:
+                result["result"] = response.json() if response.content else {}
+            except ValueError:  # pragma: no cover - risposta non JSON
+                result["result"] = {}
+            result["ok"] = response.status_code < 400
+        except httpx.HTTPError as exc:
+            result["detail"] = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # pragma: no cover - difensivo
+            result["detail"] = f"{type(exc).__name__}: {exc}"
+        try:
+            self.db.add_event(
+                "node_auto_pair_requested" if result["ok"] else "node_auto_pair_failed",
+                {
+                    "node_url": node_url,
+                    "expected_node_id": expected_node_id,
+                    "source": source,
+                    "status_code": result.get("status_code"),
+                    "detail": result.get("detail") or None,
+                },
+                actor="hub",
+            )
+        except Exception:  # pragma: no cover
+            logger.debug("evento auto-accoppiamento non registrato", exc_info=True)
+        return result
+
+    async def auto_pair_node(
+        self,
+        host: str,
+        port: int | None = None,
+        *,
+        node_id: str = "",
+        source: str = "api",
+    ) -> dict[str, Any]:
+        """Collega automaticamente un nodo locale rilevato (nessun codice)."""
+        candidate = str(host or "").strip()
+        if not candidate:
+            raise MeshError("E_VALIDATION", detail="host del nodo mancante")
+        if not self.pairing.is_local_client(candidate):
+            raise MeshError("E_PAIR_LOCAL_ONLY", detail=candidate)
+        node_port = int(port or self.config.network.node_port)
+        if not 1 <= node_port <= 65535:
+            raise MeshError("E_VALIDATION", detail=f"porta nodo non valida: {node_port}")
+        if node_id and self._node_known(node_id):
+            raise MeshError("E_PAIR_ALREADY", detail=node_id)
+        return await self._auto_pair_peer(
+            candidate, node_port, expected_node_id=node_id, source=source
+        )
+
+    async def auto_pair_from_availability(self) -> list[dict[str, Any]]:
+        """Collega tutti i nodi locali gia' presenti nella rete di disponibilita'."""
+        if self.availability is None or not self.pairing.auto_local:
+            return []
+        results: list[dict[str, Any]] = []
+        for peer in self.availability.peers():
+            if not self.schedule_auto_pair(peer):
+                continue
+            host = self._local_pair_host(peer) or ""
+            if not host:  # pragma: no cover - peer scaduto tra le due letture
+                continue
+            ports = peer.get("http_ports") or {}
+            port = int(ports.get("node") or self.config.network.node_port)
+            results.append(
+                await self._auto_pair_peer(
+                    host,
+                    port,
+                    expected_node_id=str(peer.get("node_id") or ""),
+                    source="availability-manual",
+                )
+            )
+        return results
+
+    def availability_snapshot(self) -> dict[str, Any]:
+        """Annuncio della macchina hub: risorse reali dal manifest locale."""
+        from .availability import snapshot_from_manifest
+
+        manifest = None
+        try:
+            manifest = self.registry.get(self.local_node_id).manifest
+        except Exception:  # pragma: no cover - registro non pronto
+            manifest = None
+        if manifest is None:  # pragma: no cover - difensivo
+            return {
+                "app": APP_NAME,
+                "version": __version__,
+                "role": "hub",
+                "node_id": self.availability_node_id(),
+                "name": socket.gethostname(),
+                "cpu": None,
+                "gpus": [],
+                "release": self.release_compact(),
+            }
+        snapshot = snapshot_from_manifest(
+            manifest,
+            role="hub",
+            node_id=self.availability_node_id(),
+            jobs_running=len(self.jobs.active_jobs()),
+            accepting_jobs=True,
+            uptime_s=self.uptime_s(),
+            http_ports={
+                "control": int(self.config.network.control_port),
+                "node": int(self.config.network.node_port),
+            },
+        )
+        # l'ultima release pubblicata viaggia nel beacon: tutti gli hub della
+        # LAN la vedono senza pairing (aggiornamento automatico annunciato)
+        snapshot["release"] = self.release_compact()
+        # ruolo hub (attivo/riserva) e priorita': gli altri hub e i nodi della
+        # LAN devono poter decidere chi comanda senza chiedere al control plane
+        snapshot["failover"] = self._election().block()
+        return snapshot
+
+    def _availability_nodes(self) -> list[dict[str, Any]]:
+        """Risorse dei nodi accoppiati note all'hub (anche se non fanno beacon)."""
+        items: list[dict[str, Any]] = []
+        for node in self.registry.list_nodes():
+            if node.is_local:
+                continue
+            manifest = node.manifest
+            resources: dict[str, Any] = {
+                "cpu": None,
+                "gpus": [],
+                "ram_free_gb": None,
+                "vram_free_gb": None,
+            }
+            if manifest is not None:
+                resources = {
+                    "cpu": manifest.cpu.model_dump() if manifest.cpu else None,
+                    "gpus": [gpu.model_dump() for gpu in manifest.gpus],
+                    "ram_free_gb": manifest.cpu.ram_free_gb if manifest.cpu else None,
+                    "vram_free_gb": round(
+                        sum(g.vram_free_gb or 0 for g in manifest.gpus), 3
+                    )
+                    if manifest.gpus
+                    else None,
+                }
+            items.append(
+                {
+                    "node_id": node.id,
+                    "name": node.name or node.id,
+                    "role": "node",
+                    "status": node.status,
+                    "reachable": node.status == "online",
+                    "rtt_ms": node.rtt_ms,
+                    "sovereignty": node.sovereignty,
+                    "app_version": manifest.app_version
+                    if manifest is not None
+                    else None,
+                    "engine": manifest.engine.id
+                    if manifest is not None and manifest.engine
+                    else None,
+                    "os": node.os,
+                    "arch": node.arch,
+                    "resources": resources,
+                }
+            )
+        return items
+
+    def availability_view(self) -> dict[str, Any]:
+        """Vista per `/api/availability` e per gli aggiornamenti ai nodi."""
+        mesh_view = (
+            self.availability.view()
+            if self.availability is not None
+            else {
+                "enabled": False,
+                "listening": False,
+                "peers": [],
+                "count": 0,
+                "port": int(self.config.network.availability_port),
+                "interval_s": float(self.config.network.availability_interval_s),
+                "ttl_s": float(self.config.network.availability_ttl_s),
+                "self": self.availability_snapshot(),
+            }
+        )
+        nodes = self._availability_nodes()
+        peers_by_id = {
+            peer.get("node_id"): peer for peer in (mesh_view.get("peers") or [])
+        }
+        merged_nodes: list[dict[str, Any]] = []
+        for item in nodes:
+            peer = peers_by_id.pop(item["node_id"], None)
+            if peer is None:
+                merged_nodes.append(item)
+                continue
+            merged = dict(item)
+            merged["source"] = peer.get("source")
+            merged["age_s"] = peer.get("age_s")
+            merged["accepting_jobs"] = peer.get("accepting_jobs")
+            if peer.get("app_version"):
+                merged["app_version"] = peer.get("app_version")
+            if peer.get("release"):
+                merged["release"] = peer.get("release")
+            if not (merged.get("resources") or {}).get("cpu") and peer.get("cpu"):
+                merged["resources"] = {
+                    **(merged.get("resources") or {}),
+                    "cpu": peer.get("cpu"),
+                    "gpus": peer.get("gpus") or [],
+                    "ram_free_gb": (peer.get("cpu") or {}).get("ram_free_gb"),
+                }
+            merged_nodes.append(merged)
+        # i nodi accoppiati compaiono una volta sola, arricchiti dagli annunci
+        # beacon; i peer restano quelli non accoppiati o visti solo in rete
+        peers = list(peers_by_id.values())
+        nodes = merged_nodes
+        return {
+            "enabled": self.availability is not None,
+            "updated_at": utcnow_iso(),
+            "mesh": {**mesh_view, "peers": peers, "count": len(peers)},
+            "self": mesh_view.get("self") or self.availability_snapshot(),
+            "peers": peers,
+            "nodes": nodes,
+            "counts": {
+                "peers": len(peers),
+                "nodes": len(nodes),
+                "reachable_nodes": sum(1 for item in nodes if item["reachable"]),
+                "accepting_peers": sum(
+                    1 for item in peers if item.get("accepting_jobs")
+                ),
+            },
+        }
+
+    def availability_summary(self) -> dict[str, Any]:
+        """Contatori compatti per `/api/status`."""
+        if self.availability is None:
+            return {"enabled": False, "count": 0, "listening": False}
+        return self.availability.summary()
+
+    def availability_for_nodes(self) -> dict[str, Any]:
+        """Aggiornamento compatto inviato ai nodi accoppiati con l'heartbeat.
+
+        Ogni nodo viene cosi' informato dei peer raggiungibili e delle risorse
+        disponibili anche se il beacon UDP non arriva fino a lui.
+        """
+        view = self.availability_view()
+        peers = [
+            {
+                "node_id": peer.get("node_id"),
+                "name": peer.get("name"),
+                "role": peer.get("role"),
+                "cpu": peer.get("cpu"),
+                "gpus": peer.get("gpus"),
+                "disk": peer.get("disk"),
+                "engine": (peer.get("engine") or {}).get("id")
+                if isinstance(peer.get("engine"), dict)
+                else peer.get("engine"),
+                "accepting_jobs": peer.get("accepting_jobs"),
+                "age_s": peer.get("age_s"),
+                "source": peer.get("source"),
+            }
+            for peer in view.get("peers") or []
+        ]
+        return {
+            "updated_at": view.get("updated_at"),
+            "peers": peers,
+            "nodes": view.get("nodes") or [],
+            "count": len(peers) + len(view.get("nodes") or []),
+        }
+
+    # -- failover fra hub: uno attivo, gli altri in riserva -------------------
+    def _election(self) -> Any:
+        """Elezione hub attivo/riserva di questa istanza (creata una sola volta)."""
+        from .failover import from_config
+
+        if self.election is None:
+            self.election = from_config(self.config, node_id=self.availability_node_id())
+        return self.election
+
+    def _failover_entries(self) -> list[dict[str, Any]]:
+        """Hub visti sulla rete di disponibilita' (priorita' e stato annunciati)."""
+        from .failover import hub_entry
+
+        if self.availability is None:
+            return []
+        legacy = int(getattr(self.config.failover, "legacy_peer_priority", 200))
+        entries: list[dict[str, Any]] = []
+        for peer in self.availability.peers():
+            entry = hub_entry(peer, legacy_priority=legacy)
+            if entry is not None:
+                entries.append(entry)
+        return entries
+
+    def failover_view(self) -> dict[str, Any]:
+        """Stato del failover per API/GUI: ruolo, priorita' e hub visti."""
+        election = self._election()
+        view = election.view()
+        if not self.config.failover.enabled:
+            view["state"] = "off"
+            view["role"] = "failover spento (hub sempre attivo)"
+        view["status"] = view["state"]
+        view["peers"] = [
+            {
+                "node_id": entry["node_id"],
+                "priority": entry["priority"],
+                "state": entry["state"],
+                "url": entry["url"],
+            }
+            for entry in self._failover_entries()
+        ]
+        view["node_switch_s"] = float(self.config.failover.node_switch_s)
+        view["switch_back"] = bool(self.config.failover.switch_back)
+        view["legacy_peer_priority"] = int(self.config.failover.legacy_peer_priority)
+        return view
+
+    def evaluate_failover(self, *, now: float | None = None) -> dict[str, Any]:
+        """Ricalcola il ruolo dell'hub; registra un evento se cambia."""
+        election = self._election()
+        entries = self._failover_entries()
+        decision = election.observe(entries, now=now)
+        if decision.get("changed"):
+            self.db.add_event(
+                f"failover_{election.state}",
+                {
+                    "reason": decision.get("reason"),
+                    "winner": decision.get("winner"),
+                    "peers": len(entries),
+                    "priority": election.priority,
+                },
+                actor="failover",
+            )
+            logger.warning(
+                "failover: questo hub ora e' %s (%s)",
+                election.state,
+                decision.get("reason"),
+            )
+        return decision
+
+    async def _adopt_nodes(self) -> list[dict[str, Any]]:
+        """Da hub appena attivo: invita i nodi della LAN a riportarsi qui."""
+        try:
+            return await self.auto_pair_from_availability()
+        except Exception:  # pragma: no cover - best effort
+            logger.debug("adozione dei nodi dopo il subentro non riuscita", exc_info=True)
+            return []
+
+    async def _failover_loop(self) -> None:
+        interval = max(1.0, min(5.0, float(self.config.failover.absent_s) / 3.0))
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                decision = self.evaluate_failover()
+            except asyncio.CancelledError:  # pragma: no cover
+                raise
+            except Exception:  # pragma: no cover - il loop non deve morire
+                logger.warning("valutazione del failover fallita", exc_info=True)
+                continue
+            if (
+                decision.get("changed")
+                and self.election is not None
+                and self.election.state == "primary"
+            ):
+                await self._adopt_nodes()
+
+    async def start_failover(self) -> None:
+        """Avvia la sorveglianza del ruolo (chiamata dal lifespan dell'app)."""
+        if not self.config.failover.enabled or self.availability is None:
+            return
+        self.evaluate_failover()
+        self._failover_task = asyncio.create_task(
+            self._failover_loop(), name="meshai-failover"
+        )
+
+    async def stop_failover(self) -> None:
+        task, self._failover_task = self._failover_task, None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # pragma: no cover - stop best effort
+            pass
+
+    # -- release e aggiornamenti automatici ----------------------------------
+    def _control_base_url(self) -> str | None:
+        """URL LAN del control plane (dove i nodi scaricano gli artefatti)."""
+        host = str(self.binds.get("control_host") or "")
+        # MESH_UPDATE_CONTROL_FALLBACK: un bind su tutte le interfacce
+        # (0.0.0.0) non e' un indirizzo scaricabile dai nodi: si usa l'IP LAN.
+        if host in ("0.0.0.0", "::"):
+            from .lanscan import primary_ipv4
+
+            host = primary_ipv4() or ""
+        if not host or host in ("127.0.0.1", "localhost", "::1"):
+            return None
+        return f"http://{host}:{int(self.config.network.control_port)}"
+
+    def release_artifact_url(self, name: str | None) -> str | None:
+        base = self._control_base_url()
+        if base is None or not name:
+            return None
+        from urllib.parse import quote
+
+        return f"{base}/cp/releases/artifact/{quote(str(name))}"
+
+    def release_compact(self) -> dict[str, Any] | None:
+        """Release corrente come annunciata nel beacon di scoperta."""
+        latest = self.releases.latest() if self.releases is not None else None
+        if not latest:
+            return None
+        return {
+            "app": "MeshAI",
+            "version": latest.get("version"),
+            "channel": latest.get("channel"),
+            "published_at": latest.get("published_at"),
+        }
+
+    def release_view(self) -> dict[str, Any]:
+        """Storico release, versione corrente e disponibilita' di aggiornamento."""
+        if self.releases is None:  # pragma: no cover - build_hub lo crea sempre
+            return {"current_version": __version__, "latest": None, "releases": [], "update_available": False}
+        view = self.releases.view(__version__)
+        view["control_url"] = self._control_base_url()
+        view["hub_node_id"] = self.local_node_id
+        view["updates_mode"] = self.config.updates.mode
+        return view
+
+    def publish_release(
+        self,
+        version: str,
+        artifact_path: str,
+        *,
+        channel: str = "stable",
+        notes: str = "",
+    ) -> dict[str, Any]:
+        """Pubblica una release e la annuncia a tutti gli hub della LAN."""
+        manifest = self.releases.publish(
+            version, artifact_path, channel=channel, notes=notes
+        )
+        self.db.add_event(
+            "release_published",
+            {
+                "version": manifest.get("version"),
+                "channel": manifest.get("channel"),
+                "sha256": manifest.get("sha256"),
+            },
+            actor="updates",
+        )
+        logger.info(
+            "nuova release %s disponibile per tutti gli hub collegati in rete locale",
+            manifest.get("version"),
+            extra={"component": "updates", "detail": manifest},
+        )
+        return manifest
+
+    async def broadcast_release(self) -> int:
+        """Invia subito il beacon aggiornato (oltre al ciclo periodico)."""
+        if self.availability is None:
+            return 0
+        return await self.availability.send_once()
+
+    def update_notice_for(self, node: Any) -> dict[str, Any]:
+        """Avviso di aggiornamento per un nodo accoppiato (heartbeat)."""
+        latest = self.releases.latest() if self.releases is not None else None
+        current = (
+            node.manifest.app_version
+            if node is not None and getattr(node, "manifest", None) is not None
+            else None
+        )
+        artifact_name = latest.get("artifact_name") if isinstance(latest, dict) else None
+        return update_notice(
+            latest,
+            current,
+            artifact_url=self.release_artifact_url(artifact_name),
+            mode=self.config.updates.mode,
+        )
+
+    def release_summary(self) -> dict[str, Any]:
+        """Riepilogo compatto per `/api/status` e la GUI."""
+        latest = self.releases.latest() if self.releases is not None else None
+        latest_version = latest.get("version") if isinstance(latest, dict) else None
+        return {
+            "current_version": __version__,
+            "latest_version": latest_version,
+            "channel": latest.get("channel") if isinstance(latest, dict) else None,
+            "published_at": latest.get("published_at") if isinstance(latest, dict) else None,
+            "update_available": bool(latest_version and is_newer(latest_version, __version__)),
+            "updates_mode": self.config.updates.mode,
+        }
 
     # -- diagnosi -------------------------------------------------------------
     async def diag(self) -> dict[str, Any]:
@@ -419,6 +1237,7 @@ class HubServices:
 
     # -- chiusura ------------------------------------------------------------
     async def shutdown(self) -> None:
+        await self.stop_failover()
         await self.watchdog.stop()
         try:
             await self.jobs.shutdown()
@@ -466,14 +1285,26 @@ def build_hub(
     paths.ensure()
     db = db or Database(paths.db_file)
     secrets = SecretStore(paths.secret_file)
+    releases = ReleaseStore(paths)
+    try:
+        # copia locale sempre presente sul PC (anche per release gia' archiviate)
+        releases.sync_copies()
+    except Exception:  # pragma: no cover - copia best effort
+        logger.debug("copie locali delle release non sincronizzate", exc_info=True)
     binds = resolve_binds(config)
+    # host mostrato nel codice/QR: un bind generico (0.0.0.0) non e' raggiungibile
+    advertised_control = binds["control_host"]
+    if advertised_control in {"0.0.0.0", "::", ":::"}:
+        advertised_control = private_ip()
     pairing = PairingManager(
         db,
         secrets,
         config,
-        control_host=binds["control_host"],
+        control_host=advertised_control,
         control_port=config.network.control_port,
         hub_name="MeshAI hub",
+        local_addresses=hub_local_addresses(binds),
+        extra_local_cidrs=list(config.pairing.extra_local_cidrs),
     )
     registry = NodeRegistry(db, pairing)
     metrics = MetricsCollector(db)
@@ -529,6 +1360,7 @@ def build_hub(
         binds=binds,
         first_run=first_run,
         local_node_id=LOCAL_NODE_ID,
+        releases=releases,
     )
 
 

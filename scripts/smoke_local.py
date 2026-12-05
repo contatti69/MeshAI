@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Smoke test E2E locale: hub + nodo + pairing + job + chat + stop (cap. 17.1/28).
+"""Smoke test E2E locale: hub + nodo + **auto-autenticazione** + job + chat + stop.
 
 Avvia due processi MeshAI reali su questa macchina (home temporanee, porte
-dedicate), esegue l'accoppiamento via codice, approva il nodo, crea un job col
-modello demo simulato, chiede una chat (stream e non-stream), ferma il job e
-verifica che non restino processi o porte orfane.
+dedicate). Il nodo viene fatto partire con `--hub` e **senza codice**: deve
+autenticarsi da solo (stesso PC = loopback), comparire `online` senza alcuna
+approvazione manuale e ricevere i job. Poi crea un job col modello demo simulato,
+chiede una chat (stream e non-stream), ferma il job e verifica che non restino
+processi o porte orfane.
 
 Uso:  python scripts/smoke_local.py [--keep]
 Exit 0 = tutto ok. Le misure sono del motore simulato (`source=simulated`).
@@ -150,7 +152,7 @@ def main() -> int:
         env=env_hub, stdout=hub_log, stderr=subprocess.STDOUT, cwd=str(REPO),
     )
     node = subprocess.Popen(
-        [PY, "-m", "meshai", "node"],
+        [PY, "-m", "meshai", "node", "--hub", f"http://127.0.0.1:{CONTROL_PORT}"],
         env=env_node, stdout=node_log, stderr=subprocess.STDOUT, cwd=str(REPO),
     )
     hub_url = f"http://127.0.0.1:{GUI_PORT}"
@@ -178,22 +180,25 @@ def main() -> int:
         i18n = httpx.get(f"{hub_url}/i18n/it.json", timeout=5).json()
         check("i18n servita", "nav" in i18n and "home" in i18n)
 
-        # 1) pairing con codice effimero
-        code = httpx.post(f"{hub_url}/api/pairing/code", timeout=10).json()
-        check("codice di pairing generato", len(str(code.get("code", ""))) == 8, f"scade {code.get('expires_at')}")
-        pair = httpx.post(
-            f"{node_url}/node/pair",
-            json={"code": code["code"], "hub_url": f"http://127.0.0.1:{CONTROL_PORT}"},
-            timeout=15,
+        # 1) autenticazione AUTOMATICA in locale: nessun codice, nessuna approvazione
+        auto_node = wait_until(
+            lambda: [
+                n for n in httpx.get(f"{hub_url}/api/nodes", timeout=5).json()["nodes"]
+                if n["id"] != "local-hub" and n["status"] == "online"
+            ],
+            timeout=40,
         )
-        check("pairing nodo->hub", pair.status_code == 200, pair.text[:120])
-        node_id = pair.json().get("node_id", "")
-        sas = pair.json().get("sas", "")
-        check("SAS mostrata", len(str(sas)) == 6, f"SAS {sas}")
+        check("nodo autenticato automaticamente (senza codice)", bool(auto_node))
+        node_id = auto_node[0]["id"] if auto_node else ""
+        check("nodo approvato dall'hub", bool(auto_node and auto_node[0].get("approved")))
+        node_health = httpx.get(f"{node_url}/node/health", timeout=5).json()
+        check(
+            "modalita' di accoppiamento auto-local",
+            node_health.get("pairing_mode") == "auto-local",
+            str(node_health.get("pairing_mode")),
+        )
 
-        # 2) approvazione e heartbeat
-        approve = httpx.post(f"{hub_url}/api/nodes/{node_id}/approve", timeout=10)
-        check("approvazione nodo", approve.status_code == 200, node_id)
+        # 2) heartbeat e salute del nodo
         online = wait_until(
             lambda: [
                 n for n in httpx.get(f"{hub_url}/api/nodes", timeout=5).json()["nodes"]
@@ -202,6 +207,11 @@ def main() -> int:
             timeout=20,
         )
         check("nodo online via heartbeat", bool(online))
+        node_home = httpx.get(f"{node_url}/", timeout=5).text
+        check(
+            "SAS mostrata sul nodo",
+            "SAS" in node_home and "automatica" in node_home,
+        )
 
         # 3) job + chat (motore simulato)
         models = httpx.get(f"{hub_url}/api/models", timeout=10).json()
@@ -299,7 +309,7 @@ def main() -> int:
     if FAILED:
         print(f"SMOKE FALLITO: {len(FAILED)} controlli — {FAILED}")
         return 1
-    print("SMOKE OK: pairing -> job -> chat -> stop, nessun orfano; misure source=simulated.")
+    print("SMOKE OK: auto-auth locale (senza codice) -> job -> chat -> stop, nessun orfano; misure source=simulated.")
     return 0
 
 

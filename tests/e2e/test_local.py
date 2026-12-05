@@ -46,6 +46,15 @@ def test_ui_javascript_sintassi():
             [node, "--check", str(UI / name)], capture_output=True, text=True, timeout=60
         )
         assert result.returncode == 0, f"{name}: {result.stderr}"
+    cdp_script = ROOT / "scripts" / "cdp_ui_check.mjs"
+    if cdp_script.is_file():
+        result = subprocess.run(
+            [node, "--check", str(cdp_script)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, f"cdp_ui_check.mjs: {result.stderr}"
 
 
 def test_ui_accessibilita_minima():
@@ -54,6 +63,7 @@ def test_ui_accessibilita_minima():
     assert "skip-link" in html
     assert 'aria-live="polite"' in html
     assert 'id="view" tabindex="-1"' in html
+    assert 'id="node-name"' in html
     css = (UI / "app.css").read_text(encoding="utf-8")
     assert ":focus-visible" in css
     assert "prefers-reduced-motion" in css

@@ -206,6 +206,17 @@ class HubControlClient:
         payload = {"code": code, "manifest": manifest, "node_id": node_id, "name": name}
         return await self._request("POST", "/cp/node/hello", payload, auth=None)
 
+    async def auto_pair(
+        self,
+        manifest: dict[str, Any] | None = None,
+        *,
+        node_id: str | None = None,
+        name: str = "",
+    ) -> dict[str, Any]:
+        """Accoppiamento automatico locale: nessun codice, l'hub decide dal client."""
+        payload = {"auto": True, "manifest": manifest, "node_id": node_id, "name": name}
+        return await self._request("POST", "/cp/node/hello", payload, auth=None)
+
     async def heartbeat(self, node_id: str, psk: str, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request(
             "POST", "/cp/node/heartbeat", {"node_id": node_id, **payload}, auth=psk

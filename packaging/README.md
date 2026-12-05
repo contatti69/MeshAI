@@ -131,3 +131,17 @@ monitora il hub senza creare nodi).
   release (pubblicazione manuale).
 
 Nessun segreto nei workflow: solo il `GITHUB_TOKEN` implicito nel job di release.
+
+## Icona desktop, avvio automatico e release
+
+- **Installer Windows** (`windows/installer.iss`): l'icona sul desktop e l'avvio
+  automatico dell'hub all'accesso sono **selezionati di default** (`[Tasks]
+  desktopicon` e `autostart` senza `Flags: unchecked`); il task viene registrato
+  con `scripts/service.ps1 install -Role hub`.
+- **Sorgenti / portable**: `meshai install` crea icona desktop e avvio automatico
+  senza admin; `meshai install --no-desktop` / `--no-autostart` per scegliere.
+- **Release in LAN**: `meshai release publish <versione> --artifact <wheel>`
+  pubblica l'artefatto nell'hub; gli altri hub della LAN la vedono nel beacon e i
+  nodi la scaricano/verificano in automatico (`[updates] mode`). Sul PC resta
+  sempre una copia in `<data>/release-copies/<versione>/` e `latest/`.
+

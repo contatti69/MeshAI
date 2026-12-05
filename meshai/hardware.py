@@ -241,6 +241,21 @@ def hardware_score(manifest: NodeManifest) -> float:
     return round(score, 2)
 
 
+def _manifest_network(config) -> NetworkInfo:
+    """MESH_UPDATE_MANIFEST_IP: usa network.node_host se e' un IP.
+
+    Su un nodo con due strade (NAT + LAN) la rotta di default non e'
+    l'indirizzo con cui gli altri nodi devono raggiungerlo.
+    """
+    import re as _re
+
+    network = detect_network()
+    host = str(getattr(getattr(config, "network", None), "node_host", "") or "").strip()
+    if _re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host):
+        network = network.model_copy(update={"private_ip": host, "source": "config"})
+    return network
+
+
 def build_manifest(
     node_id: str,
     config: Config,
@@ -265,7 +280,7 @@ def build_manifest(
         cpu=cpu,
         gpus=detect_gpus(),
         disk=detect_disk(),
-        network=detect_network(),
+        network=_manifest_network(config),  # MESH_UPDATE_MANIFEST_IP
         engine=engine or EngineInfo(id=backend_id, available=False),
         models_cached=cached_models or [],
         limits=LimitInfo(

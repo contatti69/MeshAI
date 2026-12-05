@@ -1,6 +1,6 @@
 # Test e matrice di verifica
 
-**Stato**: la suite **esiste ed è verde**. Snapshot verificato il **2026-12-04**
+**Stato**: la suite **esiste ed è verde**. Snapshot verificato il **2026-12-05**
 su Windows, **Python 3.13.2**, venv `.venv`, motore `mock` (simulato). Non è una
 verifica su tre sistemi operativi né su hardware reale: la matrice T1–T6 resta
 «non eseguita» e la spike M2 non è stata fatta. Vedi i limiti al §10.
@@ -16,18 +16,19 @@ verifica su tre sistemi operativi né su hardware reale: la matrice T1–T6 rest
 
 | Voce | Valore reale |
 |---|---|
-| Data dell'esecuzione | 2026-12-04 |
+| Data dell'esecuzione | 2026-12-05 |
 | Ambiente | Windows, Python 3.13.2, venv `.venv`, motore `mock` |
 | Comando | `.venv\Scripts\python.exe -m pytest tests -q` |
-| Test raccolti / eseguiti | **157** |
-| Esito | **157 passed**, nessun fallimento |
-| Ripartizione | 101 unit · 34 integrazione · 18 sicurezza · 4 end-to-end |
+| Test raccolti / eseguiti | **248** |
+| Esito | **248 passed**, nessun fallimento |
+| Ripartizione | 164 unit · 59 integrazione · 21 sicurezza · 4 end-to-end |
 | E2E reale | `scripts/smoke_local.py` → `SMOKE OK` (hub + nodo, processi veri) |
-| UI | 9 pagine verificate in browser headless; screenshot in `docs/evidence/` |
+| UI | 10 pagine verificate in browser headless; screenshot in `docs/evidence/` |
 
 `pytest` dentro il venv attivo funziona con lo stesso comando abbreviato
-(`pytest tests -q`). L'esito è **157 passed**; l'output della suite è conservato
-in [`docs/evidence/pytest_2026-12-04.txt`](evidence/pytest_2026-12-04.txt).
+(`pytest tests`: `pyproject.toml` aggiunge già `-q`). L'esito è **248 passed**;
+l'output della suite è conservato
+in [`docs/evidence/pytest_2026-12-05.txt`](evidence/pytest_2026-12-05.txt).
 
 **Non è stato verificato**: CI sui tre sistemi operativi, build PyInstaller reale,
 spike M2, due macchine fisiche, motore `llamacpp` con binari e pesi reali,
@@ -37,15 +38,20 @@ Playwright.
 
 | Livello | File presenti | Test | Cosa coprono | Esito |
 |---|---|---|---|---|
-| **Unit — config** | `tests/unit/test_config.py` | 13 | default, validatori, `0.0.0.0` vietato, GUI loopback, backup, reset, override env, TOML invalido | verde |
-| **Unit — percorsi/errori/DB** | `tests/unit/test_paths_errors_db.py` | 17 | percorsi per OS, scritture atomiche, 35 codici `E_*`, serializzazione, migrazioni, WAL, retention, rollback, riapertura | verde |
+| **Unit — config** | `tests/unit/test_config.py` | 14 | default, validatori, `0.0.0.0` vietato, GUI loopback, backup, reset, override env, TOML invalido | verde |
+| **Unit — percorsi/errori/DB** | `tests/unit/test_paths_errors_db.py` | 17 | percorsi per OS, scritture atomiche, 43 codici `E_*`, serializzazione, migrazioni, WAL, retention, rollback, riapertura | verde |
 | **Unit — GGUF/planner** | `tests/unit/test_gguf_planner.py` | 22 | parser GGUF e rifiuto file corrotti, formula KV con GQA/MQA, single/PP, split layer, motivi di scarto, build diverse, privacy, nodi pending/offline | verde |
-| **Unit — pairing/segreti** | `tests/unit/test_pairing_secrets.py` | 14 | codice 8 cifre, QR SVG, SAS, monouso, scadenza, limite tentativi, approvazione/revoca, PSK cifrata | verde |
+| **Unit — pairing/segreti** | `tests/unit/test_pairing_secrets.py` | 23 | auto-auth locale, codice 8 cifre, QR SVG, SAS, monouso, scadenza, limite tentativi, approvazione/revoca, revoca non aggirabile dall'auto-auth, PSK cifrata | verde |
+| **Unit — rete locale** | `tests/unit/test_localnet.py` | 7 | riconoscimento loopback/stessa /24/CIDR extra, host non IPv4, indirizzi dell'hub, URL del control plane | verde |
 | **Unit — engine/modelli/misure** | `tests/unit/test_engine_models_metrics.py` | 20 | motore mock deterministico, comandi `llama-server`/`rpc-server`, tensor split, motore auto vs `llamacpp` esplicito, engine pack e checksum, import GGUF e sidecar, licenza download, speedup con e senza baseline | verde |
-| **Unit — trasversali** | `tests/unit/test_misc.py` | 15 | redazione segreti, logging JSON, i18n it/en, asset offline, parser CLI, `version`, errori tipizzati, unit systemd/launchd/Task Scheduler, hardware score/manifest, report JSON/MD/CSV | verde |
-| **Integrazione — API hub** | `tests/integration/test_hub_api.py` | 26 | `/api/status`, onboarding, pairing, nodi e revoca, modelli, piano, chat non-stream e SSE, riuso job, stop, `/v1/models` ed errori OpenAI, ctx oltre limite, settings, federazione spenta, diag, eventi, API key, bench, report | verde |
+| **Unit — trasversali** | `tests/unit/test_misc.py` | 16 | redazione segreti, logging JSON, i18n it/en, asset offline, parser CLI, `version`, errori tipizzati, unit systemd/launchd/Task Scheduler, hardware score/manifest, report JSON/MD/CSV | verde |
+| **Unit — scansione LAN** | `tests/unit/test_lanscan.py` | 11 | parsing ping/ARP, sottoreti e troncamento, filtri interfacce, ordinamento per velocità, server MeshAI finti (hub/nodo), host irraggiungibile | verde |
+| **Unit — rete di disponibilità** | `tests/unit/test_availability.py` | 10 | snapshot/validazione annunci, self-ignore, deduplica e TTL, beacon UDP reale su loopback, seed da scansione, target di broadcast, config | verde |
+| **Unit — release/aggiornamenti** | `tests/unit/test_updates.py` | 16 | versioni semantiche, nomi artefatti sicuri, archivio release, sha256, download/staging reale, apply wheel/non-wheel, copia locale sul PC (`release-copies`/`latest`), chiusura update dopo riavvio, config `[updates]` | verde |
+| **Unit — installazione** | `tests/unit/test_install.py` | 8 | icona `.ico` generata, comandi launcher/autostart, task Windows, pythonw, installer (icona desktop e avvio hub di default), scorciatoia `.lnk` reale | verde |
+| **Integrazione — API hub** | `tests/integration/test_hub_api.py` | 51 | `/api/status` e modello di pairing, onboarding, auto-auth locale (`/cp/node/hello`), rifiuto dell'auto-auth remota, auto-pair `/api/nodes/auto-pair`, SAS dei pending, revoca non aggirabile, nodi e revoca, scansione LAN, disponibilità, release/publish/artifact/unpublish, heartbeat con update, modelli, piano, chat non-stream e SSE, riuso job, stop, `/v1/models` ed errori OpenAI, ctx oltre limite, settings, federazione spenta, diag, eventi, API key, bench, report | verde |
 | **Integrazione — resilienza** | `tests/integration/test_resilience.py` | 8 | PP su nodi finti, degrado e ripianificazione, nodo perso senza alternativa, prepare fallita, watchdog, riconciliazione al riavvio, stop idempotente, chat dopo stop | verde |
-| **Sicurezza** | `tests/security/test_security.py` | 18 | auth nodo 401, health pubblico senza segreti, pairing errato/tentativi, heartbeat e revoca, control plane autenticato, GUI solo loopback, payload malformato, import e slug senza path traversal | verde |
+| **Sicurezza** | `tests/security/test_security.py` | 21 | auth nodo 401, health pubblico senza segreti, pairing errato/tentativi, auto-auth disattivabile, auto-pair rifiutato da remoto, nodo che dimentica la PSK revocata, heartbeat e revoca, control plane autenticato, GUI solo loopback, payload malformato, import e slug senza path traversal | verde |
 | **E2E** | `tests/e2e/test_local.py` | 4 | smoke reale hub+nodo, validità JSON i18n, sintassi JS con `node --check`, accessibilità minima di `index.html`/`app.css` | verde |
 
 File di supporto: `tests/conftest.py` (fixture condivise, client ASGI in-process,
@@ -57,8 +63,8 @@ in directory temporanee (nessun GGUF o binario versionato).
 
 ```powershell
 # Windows, dalla radice del repo, venv già creato
-.venv\Scripts\python.exe -m pytest tests -q        # suite completa: 157 passed
-.venv\Scripts\python.exe -m pytest tests\unit -q   # solo unit (101)
+.venv\Scripts\python.exe -m pytest tests           # suite completa: 248 passed
+.venv\Scripts\python.exe -m pytest tests\unit -q   # solo unit (163)
 .venv\Scripts\python.exe -m pytest tests\integration -q
 .venv\Scripts\python.exe -m pytest tests\security -q
 .venv\Scripts\python.exe -m pytest tests\e2e -q    # include lo smoke reale
@@ -90,13 +96,15 @@ JavaScript.
   gli stessi verbi (`/node/health`, `/manifest`, `/prepare`, `/stop`, `/lease`,
   `/metrics`, `/probe`); servono per PP, degrado, watchdog e riconciliazione.
 - **Sicurezza**: 401 senza PSK, 401 con PSK errata, pairing invalido e limite
-  tentativi, heartbeat di nodo revocato, GUI solo su loopback, `0.0.0.0`
-  rifiutato dalla config, import e slug modello senza path traversal, payload
-  JSON malformato.
+  tentativi, auto-auth accettata in locale e **rifiutata da remoto**, auto-auth
+  disattivabile, revoca non aggirabile (nodo revocato che dimentica la PSK),
+  heartbeat di nodo revocato, GUI solo su loopback, `0.0.0.0` rifiutato dalla
+  config, import e slug modello senza path traversal, payload JSON malformato.
 - **E2E**: due processi MeshAI reali (`python -m meshai start` e
-  `python -m meshai node`), home temporanee, pairing con codice a 8 cifre e SAS,
-  approvazione, heartbeat, job con modello `demo-simulato`, chat non-stream e
-  streaming SSE, stop, report, eventi, diagnosi, controllo dei processi orfani.
+  `python -m meshai node`), home temporanee, **autenticazione automatica locale
+  senza codice** (nodo già approvato, `pairing_mode=auto-local`, SAS mostrata),
+  heartbeat, job con modello `demo-simulato`, chat non-stream e streaming SSE,
+  stop, report, eventi, diagnosi, controllo dei processi orfani.
 
 ## 5. Smoke E2E reale (`scripts/smoke_local.py`)
 
@@ -112,8 +120,9 @@ Cosa fa, con processi veri:
 2. crea due home temporanee (`hub` e `node`) con `config.toml` dedicata;
 3. avvia hub e nodo (`python -m meshai start --no-browser`, `python -m meshai node`);
 4. attende `/api/status` e `/node/health`, verifica GUI, UI e i18n servite;
-5. genera un codice di pairing a 8 cifre, esegue `POST /node/pair`, controlla la
-   SAS a 6 cifre e approva il nodo; attende lo stato `online` via heartbeat;
+5. avvia il nodo **senza codice**: l'hub lo rileva e lo autentica da solo
+   (`auto-local`, già approvato, SAS mostrata); attende lo stato `online` via
+   heartbeat (la procedura remota con codice è coperta dai test pytest);
 6. usa il modello `demo-simulato`, crea un job, chiede una chat non-stream e una
    in streaming SSE, controlla `source=simulated`;
 7. ferma il job, verifica report ed eventi, esegue `/api/diag`;
@@ -131,13 +140,15 @@ llama.cpp RPC, non carica pesi reali e non misura tok/s reali.
 La GUI è stata caricata in **Microsoft Edge headless** con screenshot e senza
 errori console. `index.html`, `app.css`, `app.js`, `core.js`, `views.js` e i due
 file `i18n/it.json` / `i18n/en.json` caricano da `meshai/ui/`, senza risorse
-esterne. Le **9 pagine** (Home, Nodi, Modelli, Chat, Job, Misure, Impostazioni,
-Diagnosi, Federazione) sono state renderizzate; gli screenshot disponibili sono:
+esterne. Le **10 pagine** (Home, Nodi, Rete, Modelli, Chat, Job, Misure,
+Impostazioni, Diagnosi, Federazione) sono state renderizzate; gli screenshot
+disponibili sono:
 
 | Pagina | File |
 |---|---|
 | Home | [`docs/evidence/home.png`](evidence/home.png) |
 | Nodi | [`docs/evidence/nodes.png`](evidence/nodes.png) |
+| Rete | [`docs/evidence/network.png`](evidence/network.png) |
 | Job | [`docs/evidence/jobs.png`](evidence/jobs.png) |
 | Misure | [`docs/evidence/metrics.png`](evidence/metrics.png) |
 | Impostazioni | [`docs/evidence/settings.png`](evidence/settings.png) |
@@ -151,12 +162,52 @@ stessa cartella ci sono anche le evidenze testuali
 è in [`docs/evidence/README.md`](evidence/README.md).
 
 Verifiche automatiche UI nella suite: JSON i18n valido per `it` e `en`, sintassi
-dei tre file JS con `node --check`, presenza di `lang="it"`, skip-link,
-`aria-live`, focus visibile e `prefers-reduced-motion`.
+dei tre file JS e dello script CDP con `node --check`, presenza di `lang="it"`,
+skip-link, `aria-live`, focus visibile e `prefers-reduced-motion`.
+
+## 6b. Verifica UI via CDP (connessione e risorse PC↔tvbox)
+
+Oltre agli screenshot statici, la GUI è guidata via **Chrome DevTools Protocol**
+con un browser reale (Edge/Chrome in headless). Lo script è
+[`scripts/cdp_ui_check.mjs`](../scripts/cdp_ui_check.mjs) (Node.js ≥ 22, nessuna
+dipendenza npm):
+
+```powershell
+node scripts/cdp_ui_check.mjs --tvbox 192.168.1.74
+# [PASS] T1 ... [PASS] T8b Nodo accoppiato: annuncio di aggiornamento ricevuto
+# Riepilogo: 22/22 controlli PASS
+```
+
+Cosa verifica, in chiaro e sul DOM reale della pagina:
+
+| Gruppo | Controlli |
+|---|---|
+| T1 | hub attivo, versione, GUI caricata su `127.0.0.1:8788` |
+| T1b | nome del nodo locale nella barra superiore (`#node-name`) |
+| T2 | pagina Nodi: tvbox con stato, CPU `aarch64` e RAM; PC con CPU/GPU |
+| T3 | scansione LAN automatica: tvbox trovato, MeshAI `nodo + hub`, latenza, hardware |
+| T4 | rete di disponibilità: beacon in ascolto su UDP 8792, peer/nodi, risorse del tvbox, seed da scansione |
+| T5 | collegamento diretto PC→tvbox: `/cp/health` (hub) e `/node/health` (nodo) letti con una navigazione reale |
+| T6 | nessun errore JavaScript in console |
+| T7 | coerenza UI ↔ API (`/api/availability`, `/api/nodes`) |
+| T8 | release in LAN annunciata e coerente con la versione locale; nodo accoppiato che ha ricevuto l'annuncio |
+
+Il controllo **T4e** verifica la presenza del peer tvbox nella rete di
+disponibilità (beacon/probe) **senza legarsi a una versione fissa**: il TVBox può
+essere su una release diversa dall'hub senza far fallire la verifica.
+
+Evidenze: [`cdp_ui_check_2026-12-05.txt`](evidence/cdp_ui_check_2026-12-05.txt),
+[`cdp_home.png`](evidence/cdp_home.png), [`cdp_rete.png`](evidence/cdp_rete.png),
+[`cdp_nodi.png`](evidence/cdp_nodi.png), [`cdp_release.png`](evidence/cdp_release.png).
+
+Limite dichiarato: il test richiede **un hub in esecuzione e il tvbox raggiungibile**
+in LAN; non fa parte della suite `pytest` (che resta senza rete reale) ed è
+documentato come verifica manuale/CI opzionale.
+
 
 ## 7. Matrice manuale T1–T7
 
-Stato reale al 2026-12-04:
+Stato reale al 2026-12-05:
 
 | # | Hub | Nodo | Backend | Verifica | Esito in questo ambiente |
 |---|---|---|---|---|---|
@@ -167,6 +218,7 @@ Stato reale al 2026-12-04:
 | T5 | macOS | macOS | RPC CPU / Metal (se spike ok) | single/PP | **non eseguita** |
 | T6 | Windows | macOS | RPC | PP cross-OS | **non eseguita** |
 | T7 | qualsiasi | stesso host (loopback) | RPC | smoke/regressione | **PASS** con motore `mock` (smoke reale) |
+| T8 | Windows hub (questa macchina) | tvbox `192.168.1.74` in LAN | HTTP + UI CDP | collegamento e visualizzazione risorse/disponibilità/release | **PASS** (22/22 controlli CDP) |
 
 T7 è l'unica riga eseguita: hub e nodo sono due processi reali sullo stesso host,
 con pairing, job, chat e stop verificati. **Non** è stata esercitata la parte RPC
@@ -188,7 +240,7 @@ non confermate restano «non supportate» nella documentazione.
 | 4 | `scripts/release_check.py` verde | script presente, **non eseguito** in questo ambiente |
 | 5 | Smoke build: i 3 pacchetti si avviano su macchina pulita | **non eseguito**: nessuna build PyInstaller prodotta |
 | 6 | Test di guasto: kill nodo → degrado/fallback, report, nessun orfano | coperto a livello di integrazione con nodi finti (non con nodi fisici) |
-| 7 | Nessuna regressione su single-node, API e chat | verde (101 unit + 52 integrazione/sicurezza) |
+| 7 | Nessuna regressione su single-node, API e chat | verde (164 unit + 79 integrazione/sicurezza) |
 
 Soglie §16 da misurare, non da promettere: rilevazione guasto ≤ 30 s, stop ≤ 5 s,
 nessun processo orfano, overhead hub ≤ 10%. Con il motore mock non ci sono tok/s

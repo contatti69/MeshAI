@@ -1,9 +1,9 @@
 # Guida utente MeshAI (italiano)
 
-**Versione**: 0.1.0 · **Lingua**: italiano (inglese: [`USER_GUIDE_en.md`](USER_GUIDE_en.md))
+**Versione**: 0.2.5 · **Lingua**: italiano (inglese: [`USER_GUIDE_en.md`](USER_GUIDE_en.md))
 
 > ✅ **Stato reale.** La **Parte I — Core LAN** è completa lato codice e test:
-> hub, API, control plane, agente nodo, CLI, GUI con 9 pagine e **157 test
+> hub, API, control plane, agente nodo, CLI, GUI con 10 pagine e **248 test
 > verdi**. Puoi avviare MeshAI dai sorgenti, accoppiare un secondo PC, creare un
 > job e usare la chat.
 >
@@ -82,9 +82,10 @@ ambiente.
 
 2. si apre il browser su `http://127.0.0.1:8788/`;
 3. la Home mostra: stato dell'hub, eventuale avviso «motore simulato attivo»,
-   «Nessun nodo collegato», un **codice di accoppiamento di 8 cifre** e un QR,
-   più i 4 passi del flusso guidato:
-   *Collega un computer → Scegli un modello → Chatta → Diagnosi*.
+   **«Autenticazione automatica attiva»** (i nodi dello stesso PC o della LAN si
+   collegano da soli, senza codice), l'eventuale **codice di accoppiamento di 8
+   cifre** con QR **solo per i collegamenti remoti**, e i 4 passi del flusso
+   guidato: *Collega i tuoi computer → Scegli un modello → Chatta → Diagnosi*.
 
 Opzioni utili: `--port 8788`, `--no-browser`, `--home <cartella>`.
 La GUI ascolta **solo** su `127.0.0.1`: non è raggiungibile dagli altri PC e non
@@ -94,41 +95,69 @@ reverse proxy.
 Esempio di Home verificata (screenshot in [`evidence/home.png`](evidence/home.png)):
 
 ```text
-MeshAI 0.1.0 · hub attivo
+MeshAI 0.2.5 · hub attivo
 Avviso: motore simulato attivo (nessun modello reale)
-1. Collega un computer  → Genera codice di accoppiamento
+1. Collega i tuoi computer → in locale: autenticazione automatica
+                            (codice solo per il remoto)
 2. Scegli un modello    → Modelli installati: 1
 3. Chatta               → Apri la chat
 4. Diagnosi             → Esegui diagnostica
 ```
 
-## 5. Accoppiare un secondo computer
+## 5. Collegare un secondo computer (automatico in locale)
 
-1. sull'hub, Home → «Collega un computer»: compare il codice di 8 cifre (valido
-   **5 minuti**) e il QR;
-2. sull'altro PC avvia il **nodo headless** (non ha una GUI propria), passando
-   l'indirizzo dell'hub e, se vuoi, il codice:
+**Nella stessa LAN (o sullo stesso PC) non serve alcun codice.** Avvia MeshAI sui
+due computer e il nodo viene autenticato **automaticamente**, già approvato:
+
+```powershell
+# sul secondo PC: nessun codice, nessun indirizzo da ricordare
+meshai node
+# → autenticazione automatica riuscita: nodo <id> su http://192.168.1.10:8789
+```
+
+1. l'hub rileva il nodo MeshAI dalla rete di disponibilità (beacon UDP) oppure
+   dalla scansione della pagina **Rete**, e gli consegna subito la PSK;
+2. il nodo compare nella pagina **Nodi** come **online e approvato**, con OS, GPU,
+   VRAM/RAM, rete misurata e stato. La Home mostra «Autenticazione automatica
+   attiva» e il pannello **Collega nodo** elenca i nodi rilevati;
+3. se l'hub non è ancora acceso, il nodo continua a cercarlo e si autentica da
+   solo appena lo trova (nessun intervento manuale).
+
+Se vuoi vedere la conferma visiva, la **SAS** di 6 cifre è mostrata nella home
+del nodo (`/node/health` e pagina del nodo) e il pannello «Collega nodo» con il
+pulsante **Collega senza codice** permette di forzare il collegamento.
+
+### Collegamento REMOTO (web, Internet, VPN)
+
+Da fuori rete serve invece il **codice a 8 cifre**: è l'unico caso in cui il
+codice viene usato.
+
+1. sull'hub, Home → «Genera codice per un nodo remoto»: compare il codice
+   (valido **5 minuti**, monouso) e il QR con l'impronta dell'hub;
+2. sull'altro PC avvia il nodo con l'indirizzo dell'hub e il codice:
 
    ```powershell
-   meshai node --hub http://192.168.1.10:8789
-   # oppure pairing esplicito, poi avvio del nodo:
-   meshai pair --code 12345678 --hub http://192.168.1.10:8789
-   meshai node
+   meshai node --hub http://203.0.113.10:8789 --code 12345678
+   # oppure: meshai pair --hub http://203.0.113.10:8789 --code 12345678
    ```
 
-3. l'hub mostra il nodo come **in attesa**; controlla che i due PC mostrino la
-   stessa **SAS** (6 cifre) e premi **Approva**;
-4. il nodo passa a **online** con OS, GPU, VRAM/RAM, rete misurata e stato.
+3. l'hub mostra il nodo remoto come **in attesa**; controlla che i due PC
+   mostrino la stessa **SAS** (6 cifre) e premi **Approva**: finché non approvi,
+   il nodo remoto **non riceve lavoro**;
+4. approvato, il nodo passa a **online**.
 
 Regole utili:
 
-- approva solo nodi che stai guardando fisicamente;
-- un nodo «in attesa» **non riceve lavoro**;
+- approva solo nodi che stai guardando fisicamente o che stai collegando tu;
 - **Revoca** toglie l'accesso subito e invalida la chiave del nodo;
-- niente account, niente password: la sicurezza è il codice effimero + la PSK.
+- un nodo revocato **non torna online da solo**: serve un nuovo codice e una
+  nuova approvazione (`E_PAIR_REVOKED`);
+- niente account, niente password: in locale la fiducia è la LAN privata, per il
+  remoto il codice effimero + la PSK + la SAS.
 
-Se il codice scade: generane un altro dalla Home. Il flusso è verificato in
-loopback dallo smoke E2E della suite, non su due PC fisici.
+Se il codice scade, generane un altro dalla Home. Il flusso locale automatico è
+verificato dallo smoke E2E reale; le procedure remote sono coperte dai test di
+integrazione e sicurezza (non su due PC fisici).
 
 ## 6. Scegliere un modello
 
@@ -215,7 +244,7 @@ Pagina **Diagnosi** con semafori e rimedio copiabile per:
 | Porte 8788/8789/8790 | un'altra app occupa la porta | chiudi l'app o cambia porta in Impostazioni |
 | Control plane | è su `loopback`: nessun altro PC può accoppiarsi | imposta `control_host = lan` su rete fidata |
 | Firewall | il nodo non è raggiungibile in LAN | consenti Python/MeshAI sulla rete privata |
-| Accoppiamento | PSK assente o revocata | rifai il pairing |
+| Accoppiamento | PSK assente o nodo revocato | in locale riavvia il nodo (auto-auth); per il remoto genera un codice e approva |
 | Build del motore | `build_id` diverso tra hub e nodi | installa lo stesso engine pack |
 | Rete misurata | RTT alto o banda bassa | cavo Ethernet, o usa single-node |
 | VRAM/RAM | memoria insufficiente per il modello | riduci ctx o layer sul nodo |
@@ -257,6 +286,9 @@ Tutti gli errori hanno un **codice stabile** e un rimedio copiabile.
 | `E_PAIR_INVALID` | «Codice di accoppiamento non valido» | ricontrolla le 8 cifre mostrate dall'hub |
 | `E_PAIR_EXPIRED` | «Codice scaduto» | genera un nuovo codice dalla Home |
 | `E_PAIR_ATTEMPTS` | «Troppi tentativi» | attendi 5 minuti o riavvia MeshAI sull'hub |
+| `E_PAIR_CODE_REQUIRED` | «Per un collegamento remoto serve il codice» | genera un codice dalla Home e usa `meshai pair --code` |
+| `E_PAIR_LOCAL_ONLY` | «L'autenticazione automatica è riservata ai locali» | da fuori rete usa il codice |
+| `E_PAIR_REVOKED` | «Nodo revocato» | serve un nuovo codice del proprietario e la sua approvazione |
 | `E_AUTH` | «Autenticazione del nodo non valida» | rifai il pairing del nodo |
 | `E_NODE_NOT_APPROVED` | «Il nodo non è ancora approvato» | approva il nodo dalla pagina Nodi |
 | `E_NODE_LOST` | «Nodo non raggiungibile: heartbeat scaduto» | verifica che il nodo sia acceso e sulla stessa rete, poi riavvia il job |
@@ -276,10 +308,35 @@ Tutti gli errori hanno un **codice stabile** e un rimedio copiabile.
 | `E_NOT_IMPLEMENTED` | «Funzionalità non disponibile in questa versione» | controlla `docs/ROADMAP.md` |
 | `E_INTERNAL` | «Errore interno» | apri Impostazioni → Log e riprova; allega il codice |
 
-## 13. Privacy: cosa esce dal tuo computer
+## 13. Scansione della rete locale
+
+La pagina **Rete** cerca tutti i dispositivi della tua LAN, verifica **se hanno
+MeshAI attivo** e misura la latenza di ognuno. La tabella è **ordinata per
+velocità decrescente**: la prima riga è la connessione più veloce.
+
+1. Apri **Rete** dal menu: la scansione parte da sola (puoi ripeterla con
+   **Scansiona la rete**).
+2. Ogni riga mostra IP, nome host (se risolvibile), MAC, latenza misurata con
+   TCP verso le porte MeshAI (8789/8790) oppure con `ping` ICMP se l'host non ha
+   MeshAI, ruolo (`hub`/`nodo`) e versione di MeshAI; per i nodi già accoppiati
+   anche CPU, GPU e RAM dal manifest.
+3. Gli host non raggiungibili sono nascosti: il pulsante **Mostra N non
+   raggiungibili** li elenca in fondo.
+4. Da terminale: `meshai scan`, `meshai scan --all`, `meshai scan --cidr
+   192.168.1.0/24 --json`.
+
+La scansione non esce dalla LAN: nessun contatto con Internet, nessuna
+telemetria. Se hai più sottoreti (es. Wi-Fi + Ethernet + VPN), per impostazione
+predefinita viene scansionata solo quella dell'interfaccia usata per la LAN
+principale; le altre si possono indicare con `--cidr`.
+
+## 14. Privacy: cosa esce dal tuo computer
 
 - **Niente**: in modalità `lan` MeshAI non contatta Internet, non invia
   telemetria, non crea account.
+- La **scansione della LAN** contatta solo gli indirizzi privati della tua
+  rete (porte MeshAI e, dove serve, ping): nessun DNS esterno, nessun
+  contatto con Internet.
 - I download dei modelli avvengono solo su tua azione, con licenza mostrata.
 - DB, log e report restano sul tuo PC ed è possibile esportarli o cancellarli.
 - Attenzione dichiarata: i dati del prompt viaggiano **non cifrati** tra i tuoi
@@ -287,7 +344,7 @@ Tutti gli errori hanno un **codice stabile** e un rimedio copiabile.
   condiviso usa un tunnel (Impostazioni → `rpc_transport = tunnel`).
   Dettagli: [`../SECURITY.md`](../SECURITY.md).
 
-## 14. Disinstallazione
+## 15. Disinstallazione
 
 **Dai sorgenti**: disattiva il venv ed elimina `.venv/`. I dati utente restano
 nei percorsi del README; cancellali solo se lo vuoi.
@@ -297,10 +354,66 @@ programma e servizi ma **non** i dati (DB, log, modelli) senza una tua conferma
 esplicita. Per rimuovere tutto: opzione «cancella i miei dati» oppure elimina a
 mano le cartelle indicate nel README.
 
-## 15. Dove chiedere aiuto
+## 16. Dove chiedere aiuto
 
 - Stato del progetto e limitazioni: [`../README.md`](../README.md)
 - Test, esiti reali e limiti: [`TESTING.md`](TESTING.md)
 - Architettura e porte: [`ARCHITECTURE.md`](ARCHITECTURE.md)
+
+## 17. Rete di disponibilità
+
+La pagina **Rete** mostra anche la sezione **Rete di disponibilità**: ogni
+istanza MeshAI annuncia in LAN le proprie risorse (CPU/RAM/GPU, motore, job
+attivi, versione) e riceve quelle degli altri peer. Non servono accoppiamenti:
+la rete si forma da sola con un beacon UDP sulla porta 8792 (intervallo 5 s, i
+peer non aggiornati spariscono dopo 20 s). Dopo la scansione, i peer MeshAI
+trovati entrano automaticamente nella rete di disponibilità.
+
+- «Peer sulla rete» = istanze sentite in LAN; «Nodi accoppiati» = nodi registrati
+  nell'hub, con stato e risorse dal manifest.
+- L'hub usa la rete di disponibilità anche per **autenticare da solo** i nodi
+  MeshAI della LAN non ancora accoppiati: è il meccanismo dell'autenticazione
+  automatica (senza codice); la pagina Home lo dichiara.
+- Ogni nodo accoppiato riceve l'aggiornamento delle risorse disponibili e
+  raggiungibili nella risposta dell'heartbeat.
+- Si spegne con `network.availability = false` in Impostazioni (riavvio
+  richiesto). Nessun prompt, nessun segreto: solo hardware e stato.
+- La barra superiore mostra sempre il **nome del nodo locale** (es.
+  «nodo locale: hub (DESKTOP-…»).
+
+## 18. Aggiornamenti automatici e release in LAN
+
+Quando l'hub pubblica una nuova release o patch, **tutti gli hub collegati in
+rete locale la vedono** (annuncio nel beacon di disponibilità) e i **nodi
+accoppiati** ricevono l'avviso nell'heartbeat.
+
+1. L'amministratore pubblica la release sull'hub:
+   `meshai release publish 0.2.5 --artifact dist\meshai-0.2.5-py3-none-any.whl --channel patch --notes "…"`.
+2. La Home mostra «Nuova release X disponibile»; `meshai release list` mostra
+   versione, canale, sha256 e stato.
+3. Con `updates.mode = stage` (default) ogni nodo **scarica e verifica
+   automaticamente** l'artefatto dalla LAN (`sha256` obbligatorio) e lo mette in
+   staging; con `updates.mode = install` lo installa e segnala che serve un
+   riavvio. `meshai update status` e `meshai update apply` completano a mano.
+4. Un artefatto non verificato non viene mai applicato. `meshai release unpublish
+   <versione>` ritira una release.
+5. Sul PC resta **sempre una copia** della release in
+   `%LOCALAPPDATA%\MeshAI\release-copies\<versione>\` e in `latest\`
+   (artefatto + `SHA256SUMS.txt` + `release.json`): è il pacchetto da
+   reinstallare o ridistribuire in LAN.
+
+## 19. Avvio automatico e icona sul desktop
+
+```bash
+meshai install        # avvio automatico all'accesso + icona sul desktop
+meshai uninstall      # rimuove avvio e icona (dati e modelli restano)
+```
+
+Su Windows l'avvio automatico è un task all'accesso (Task Scheduler) e, se i
+criteri aziendali lo bloccano, una scorciatoia nella cartella Startup del
+profilo: in entrambi i casi MeshAI parte senza console. L'icona sul desktop
+apre l'hub nel browser. L'installer Windows crea icona e avvio automatico
+**di default**; su Linux/macOS si crea `.desktop`/`MeshAI.command`.
+
 - Protocollo ed errori: [`PROTOCOL.md`](PROTOCOL.md)
 - Sicurezza: [`../SECURITY.md`](../SECURITY.md)

@@ -2,12 +2,12 @@
 import {
   $, applyStaticTranslations, applyTheme, esc, loadI18n, state, t, api, toast, closeModal,
 } from "./core.js";
-import { renderers, actions } from "./views.js";
+import { renderers, actions, renderStatsStrip } from "./views.js";
 
-const PAGES = ["home", "nodes", "models", "chat", "jobs", "metrics", "settings", "diag", "federation"];
+const PAGES = ["home", "nodes", "network", "models", "chat", "jobs", "metrics", "settings", "diag", "federation"];
 const PAGE_TITLE_KEYS = {
-  home: "nav.home", nodes: "nav.nodes", models: "nav.models", chat: "nav.chat",
-  jobs: "nav.jobs", metrics: "nav.metrics", settings: "nav.settings",
+  home: "nav.home", nodes: "nav.nodes", network: "nav.network", models: "nav.models",
+  chat: "nav.chat", jobs: "nav.jobs", metrics: "nav.metrics", settings: "nav.settings",
   diag: "nav.diag", federation: "nav.federation",
 };
 
@@ -103,6 +103,8 @@ async function refreshPageData(page) {
         const first = state.models.installed[0] || state.models.catalog[0];
         state.chat.model = first?.id || "";
       }
+    } else if (page === "network") {
+      await refreshAvailability();
     } else if (page === "settings") {
       state.settings = await api("/api/settings");
     } else if (page === "diag") {
@@ -115,6 +117,15 @@ async function refreshPageData(page) {
     }
   } catch (error) {
     toast(error.message, "error", error.remediation);
+  }
+}
+
+async function refreshAvailability() {
+  try {
+    state.availability = await api("/api/availability");
+  } catch (error) {
+    // la rete di disponibilita' e' opzionale: non blocca la pagina
+    state.availability = state.availability || null;
   }
 }
 
@@ -131,9 +142,20 @@ function updateChrome(offline, error) {
     hubState.textContent = t("common.hub_online");
     hubState.title = `${status.gui_url} · ${status.binds?.control || ""}`;
   }
+  const statsStrip = $("#topbar-stats");
+  if (statsStrip) statsStrip.innerHTML = renderStatsStrip(state);
   const modeBadge = $("#mode-badge");
   modeBadge.textContent = (status?.mode || "lan").toUpperCase();
   modeBadge.className = "badge badge-ok";
+  // nome del nodo locale nella barra superiore (Home e tutte le pagine)
+  const nodeName = $("#node-name");
+  if (nodeName) {
+    const localNode = (state.nodes || []).find((node) => node.is_local);
+    const label = localNode?.name || localNode?.id || "";
+    nodeName.textContent = label ? `${t("common.local_node")}: ${label}` : "";
+    nodeName.title = label ? `${t("common.local_node")}: ${label}` : "";
+    nodeName.hidden = !label;
+  }
   const engineBadge = $("#engine-badge");
   const engine = status?.engine || {};
   const simulated = engine.id === "mock" || !engine.available;
@@ -161,6 +183,12 @@ async function route() {
   $("#page-title").textContent = t(PAGE_TITLE_KEYS[page]);
   await refreshPageData(page);
   render();
+  if (page === "network" && !state.scan && !state.scanning) {
+    // primo ingresso nella pagina Rete: la scansione parte da sola
+    Promise.resolve(actions["scan-network"]?.()).catch((error) => {
+      toast(error.message || String(error), "error", error.remediation || "");
+    });
+  }
 }
 
 function render() {
@@ -254,6 +282,9 @@ async function poll() {
   else if (state.page === "chat") {
     const info = $("#chat-jobinfo");
     if (info) info.innerHTML = chatInfoHtml();
+  } else if (state.page === "network") {
+    await refreshAvailability();
+    render();
   }
 }
 

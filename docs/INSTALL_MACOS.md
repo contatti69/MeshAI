@@ -1,7 +1,7 @@
 # Installazione su macOS
 
 **Sistemi**: macOS 13 (Ventura) o superiore · **Architetture**: arm64 (Apple
-Silicon) e Intel (best effort) · **Versione**: 0.1.0 · **Python richiesto**: 3.11+
+Silicon) e Intel (best effort) · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
 
 > **Stato**: installazione **dai sorgenti** descritta per macOS; l'ambiente di
 > verifica dei test è Windows. `meshai` e `python -m meshai` **funzionano**.
@@ -91,7 +91,7 @@ le misure sono `source=simulated`.
 
 | Artefatto | Note |
 |---|---|
-| `MeshAI-0.1.0-arm64.dmg` | contiene `MeshAI.app` (launcher che apre il browser) |
+| `MeshAI-0.2.5-arm64.dmg` | contiene `MeshAI.app` (launcher che apre il browser) |
 | `MeshAI.app` | minima 13; WebView nativa in v1, browser di sistema nel MVP |
 
 Lo script `packaging/macos/build_dmg.sh` e i template (`Info.plist`,
@@ -217,3 +217,19 @@ Dai sorgenti: `deactivate` ed elimina `.venv/`.
 | «motore simulato attivo» | nessun engine pack installato | installa un engine pack verificato per l'inferenza reale |
 
 Log: `~/Library/Logs/MeshAI/`. Diagnosi: `meshai diag`.
+
+## Avvio automatico e icona sul desktop
+
+```bash
+meshai install     # avvio automatico all'accesso + icona sul desktop
+meshai install --start
+meshai uninstall
+```
+
+Su Windows crea il task `MeshAI-hub` (o, se `schtasks` è bloccato dai criteri,
+una scorciatoia nella cartella Startup) e un'icona `.lnk` sul desktop con icona
+generata dall'app; MeshAI parte senza console. L'installer Windows seleziona di
+default entrambe le voci. Su Linux/macOS crea `meshai.desktop` / `MeshAI.command`.
+La release corrente (`0.2.5`) include `meshai release publish|list|unpublish` e
+`meshai update status|apply` per gli aggiornamenti automatici dei nodi in LAN.
+

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 from logging.handlers import RotatingFileHandler
@@ -61,9 +62,14 @@ def setup_logging(
     level: str = "INFO",
     to_stderr: bool = True,
 ) -> logging.Logger:
-    """Configura il logger radice su file ruotato + stderr (una sola volta)."""
+    """Configura il logger radice su file ruotato + stderr (una sola volta).
+
+    Il livello può essere alzato senza toccare il codice con
+    ``MESHAI_LOG_LEVEL=DEBUG`` (utile per diagnosticare pairing/scoperta in LAN).
+    """
+    wanted = str(os.environ.get("MESHAI_LOG_LEVEL") or level).strip().upper()
     logger = logging.getLogger("meshai")
-    logger.setLevel(getattr(logging, str(level).upper(), logging.INFO))
+    logger.setLevel(getattr(logging, wanted, logging.INFO))
     if getattr(logger, "_meshai_configured", False):
         return logger
     paths.logs_dir.mkdir(parents=True, exist_ok=True)

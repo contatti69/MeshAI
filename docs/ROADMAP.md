@@ -1,9 +1,9 @@
 # Roadmap
 
-**Versione corrente**: `0.1.0` — **Parte I (Core LAN): M0–M8 implementati e
+**Versione corrente**: `0.2.5` — **Parte I (Core LAN): M0–M8 implementati e
 coperti da test, salvo la spike M2 e la build M8 non eseguite; M9 parziale (solo
 documentazione)**
-(snapshot verificato: 2026-12-04; repository attivo)
+(snapshot verificato: 2026-12-05; repository attivo)
 **Regola (RT8)**: ogni milestone lascia il progetto avviabile, testato e
 documentato. Una milestone si dichiara «fatta» solo con le evidenze richieste
 (criteri §28, test §17, misure §16).
@@ -11,9 +11,10 @@ documentato. Una milestone si dichiara «fatta» solo con le evidenze richieste
 Legenda stato: **fatto** (verificato nel repo/test) · **parziale** · **da fare** ·
 **non eseguito** (nessuna promessa prima dell'esito).
 
-Numeri di riferimento: **157 test verdi** (101 unit, 34 integrazione, 18
+Numeri di riferimento: **248 test verdi** (164 unit, 59 integrazione, 21
 sicurezza, 4 e2e) su Windows/Python 3.13.2 con motore `mock`; smoke E2E reale
-hub+nodo in loopback; GUI verificata in browser headless. Dettagli in
+hub+nodo in loopback (con auto-auth locale senza codice); GUI verificata in
+browser headless. Dettagli in
 [`TESTING.md`](TESTING.md).
 
 ---
@@ -29,7 +30,7 @@ migrazioni, GUI minima con stato dell'hub, logging, eventi.
 |---|---|
 | `pyproject.toml` (versione, dipendenze, entry point, pytest) | fatto |
 | `meshai/__init__.py` (versione, `PROTOCOL_VERSION`) | fatto |
-| `meshai/errors.py` (35 codici, it/en, rimedio, retryable) | fatto |
+| `meshai/errors.py` (43 codici, it/en, rimedio, retryable) | fatto |
 | `meshai/paths.py` (percorsi OS, override, scritture atomiche) | fatto |
 | `meshai/config.py` (schema TOML, default, validazione, backup) | fatto |
 | `meshai/db.py` (SQLite schema v1, 13 tabelle, WAL, migrazioni, eventi) | fatto |
@@ -38,7 +39,7 @@ migrazioni, GUI minima con stato dell'hub, logging, eventi.
 | `cli/main.py` (tutti i sottocomandi) | fatto |
 | `/api/status` e `/api/settings` | fatto |
 | `meshai/__main__.py` (`python -m meshai`) | **fatto** |
-| GUI (`ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, i18n) | fatto — 9 pagine, verificata in browser headless |
+| GUI (`ui/index.html`, `app.css`, `app.js`, `core.js`, `views.js`, i18n) | fatto — 10 pagine, verificata in browser headless |
 | build PyInstaller smoke su un OS | **non eseguita** |
 
 **Accettazione**: `meshai start` apre la GUI, test verdi, build smoke su un OS.
@@ -47,15 +48,18 @@ soddisfatta.
 
 ### M1 — Pairing, nodo e manifest · **fatto lato codice, verificato in loopback**
 
-Fatto: `pairing.py` (codice 8 cifre, PSK, SAS 6 cifre, approvazione, revoca),
-`registry.py` (heartbeat, sweep), `hardware.py` (manifest), `transport.py`
-(client), `node_agent.py` (`/node/*`), `api/control.py` (`/cp/node/*`), CLI
-`node|pair|status`, `/api/nodes*`, pagina Nodi.
-Verificato: smoke reale hub+nodo (pairing, SAS, approvazione, heartbeat online);
-test di sicurezza su 401, revoca e tentativi.
+Fatto: `pairing.py` (**autenticazione automatica in locale** senza codice, codice
+a 8 cifre + QR solo per il remoto, PSK, SAS 6 cifre, approvazione, revoca),
+`localnet.py` (riconoscimento locale/remoto), `registry.py` (heartbeat, sweep),
+`hardware.py` (manifest), `transport.py` (client), `node_agent.py` (`/node/*`,
+auto-auth all'avvio), `api/control.py` (`/cp/node/*`), CLI `node|pair|status`,
+`/api/nodes*` e auto-pair, pagina Nodi e pannello «Collega nodo».
+Verificato: smoke reale hub+nodo (auto-auth senza codice, SAS, heartbeat online);
+test di sicurezza su 401, revoca, tentativi e auto-auth remota rifiutata.
 Manca: la verifica su due macchine fisiche.
-**Accettazione**: due istanze si accoppiano e si vedono; un nodo `pending` non
-riceve job; la revoca funziona. Oggi: eseguita in loopback, non su due PC.
+**Accettazione**: due istanze si accoppiano e si vedono (in locale senza codice);
+un nodo `pending` non riceve job; la revoca funziona e non è aggirabile. Oggi:
+eseguita in loopback, non su due PC.
 
 ### M2 — Spike engine cross-platform · **non eseguita (bloccante)**
 
@@ -117,7 +121,7 @@ motore mock i valori sono `simulated`, non prestazioni.
 
 ### M7 — UI completa, i18n, accessibilità · **fatto (tray escluso)**
 
-Tutte le 9 pagine (Home, Nodi, Modelli, Chat, Job, Misure, Impostazioni,
+Tutte le 10 pagine (Home, Nodi, Rete, Modelli, Chat, Job, Misure, Impostazioni,
 Diagnosi, Federazione), flusso guidato in 4 passi, errori con rimedio, it/en,
 tema chiaro/scuro, nessuna risorsa esterna. Verificata in browser headless
 (Edge), con screenshot in `docs/evidence/`; test automatici su JSON i18n,
@@ -160,7 +164,7 @@ checksum.
 | # | Criterio | Stato |
 |---|---|---|
 | F1 | Installazione pulita su Windows, Linux, macOS; avvio con doppio clic; disinstallazione pulita | **non soddisfatto**: nessun installer buildato; solo install dai sorgenti |
-| F2 | Pairing con codice/QR in meno di 1 minuto; nodo pending/approvato/revocato; nessun account, nessuna telemetria | **soddisfatto in loopback** (smoke reale + test); non su due PC fisici |
+| F2 | Collegamento in meno di 1 minuto: **in locale automatico senza codice**, per il remoto con codice/QR; nodo pending/approvato/revocato; nessun account, nessuna telemetria | **soddisfatto in loopback** (smoke reale + test); non su due PC fisici |
 | F3 | Modello: download con ripresa e `sha256`, import locale, stima memoria, licenza accettata | **soddisfatto lato codice/test**; download di rete reale non eseguito qui |
 | F4 | Un solo modello distribuito su ≥2 nodi: `/v1` streaming, id virtuale in `/v1/models`, chat GUI, output corretto | **soddisfatto con motore mock** e nodi finti; non con pesi reali |
 | F5 | Topologie: single (fallback), PP (MVP), TP/replica (v1); planner spiega scelta e motivi di scarto | **parziale**: single e PP implementati e testati; TP/replica assenti |
@@ -177,13 +181,13 @@ checksum.
 | S1 | Bind `127.0.0.1` di default; LAN solo su scelta esplicita; nessuna porta su Internet; nessun UPnP/relay | **soddisfatto e testato** (GUI loopback, `0.0.0.0` rifiutato) |
 | S2 | PSK per nodo, try limit, scadenza codice, revoca immediata; segreti in file `0600` (keychain non usato) | **soddisfatto e testato** (PSK Fernet, 401, revoca) |
 | S3 | Data plane solo su rete fidata; rischio `rpc-server` documentato e mitigato; limiti e cleanup | **documentato**; mitigazioni di enforcement parziali (nessun TLS/RPC auth) |
-| S4 | Test di sicurezza verdi; nessun dato personale nei report esportabili | **18 test verdi**; nessuna revisione di sicurezza indipendente |
+| S4 | Test di sicurezza verdi; nessun dato personale nei report esportabili | **21 test verdi**; nessuna revisione di sicurezza indipendente |
 
 ### Qualità/processo
 
 | # | Criterio | Stato |
 |---|---|---|
-| Q1 | Test unit+integration+E2E locale+E2E 2 nodi+UI+security; CI matrix 3 OS; soak 1 h | **parziale**: 157 test verdi su Windows, E2E loopback, UI headless; E2E 2 nodi, CI matrix e soak non eseguiti |
+| Q1 | Test unit+integration+E2E locale+E2E 2 nodi+UI+security; CI matrix 3 OS; soak 1 h | **parziale**: 248 test verdi su Windows, E2E loopback, UI headless; E2E 2 nodi, CI matrix e soak non eseguiti |
 | Q2 | Pacchetti 3 OS con checksum, versione coerente, engine pack verificati, `release_check` verde | **non soddisfatto**: packaging presente, nessuna build prodotta |
 | Q3 | Documentazione: README, INSTALL per OS, USER_GUIDE it/en, ARCHITECTURE, PROTOCOL, SECURITY, TESTING, CHANGELOG, ROADMAP | **soddisfatto** (questo set, aggiornato allo stato reale) |
 | Q4 | Nessun numero inventato: dove manca la misura c'è `null` + motivo | **rispettato** |

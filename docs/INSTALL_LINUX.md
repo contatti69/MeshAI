@@ -1,12 +1,12 @@
 # Installazione su Linux
 
-**Sistemi**: Linux x64 (e ARM64 solo CPU) · **Versione**: 0.1.0 · **Python richiesto**: 3.11+
+**Sistemi**: Linux x64 (e ARM64 solo CPU) · **Versione**: 0.2.5 · **Python richiesto**: 3.11+
 
 > **Stato**: installazione **dai sorgenti verificata** (l'ambiente di verifica
 > dei test è Windows; questo documento è la guida per Linux). `meshai` e
 > `python -m meshai` **funzionano**. Gli AppImage/`.deb`/tar.gz sono script
 > presenti in `packaging/`, ma **nessuna build è stata prodotta o firmata** qui.
-> Suite: `.venv/bin/python -m pytest tests -q` → 157 test. Stato aggiornato:
+> Suite: `.venv/bin/python -m pytest tests -q` → 248 test. Stato aggiornato:
 > [`../README.md`](../README.md).
 
 ---
@@ -65,7 +65,7 @@ python -c "from meshai.errors import all_error_codes; print(len(list(all_error_c
 Suite di test (dalla radice del repo, con il venv attivo):
 
 ```bash
-.venv/bin/python -m pytest tests -q     # 157 test (ambiente di verifica: Windows)
+.venv/bin/python -m pytest tests -q     # 248 test (ambiente di verifica: Windows)
 ```
 
 Primo avvio:
@@ -95,14 +95,14 @@ Senza engine pack il motore è `mock` (simulato) e la chat usa il modello
 
 | Artefatto | Uso |
 |---|---|
-| `MeshAI-0.1.0-x86_64.AppImage` | portable, nessuna installazione (richiede `libfuse2`) |
-| `meshai_0.1.0_amd64.deb` | installazione con desktop entry |
-| `MeshAI-0.1.0-linux-x86_64.tar.gz` | estrazione manuale |
+| `MeshAI-0.2.5-x86_64.AppImage` | portable, nessuna installazione (richiede `libfuse2`) |
+| `meshai_0.2.5_amd64.deb` | installazione con desktop entry |
+| `MeshAI-0.2.5-linux-x86_64.tar.gz` | estrazione manuale |
 
 Nessuno di questi esiste ancora. Con AppImage senza FUSE:
 
 ```bash
-./MeshAI-0.1.0-x86_64.AppImage --appimage-extract-and-run
+./MeshAI-0.2.5-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ## 4. Percorsi (XDG)
@@ -221,3 +221,19 @@ Dai sorgenti: disattiva il venv ed elimina `.venv/`.
 | «motore simulato attivo» | nessun engine pack installato | installa un engine pack verificato per l'inferenza reale |
 
 Log: `~/.local/state/meshai/logs`. Diagnosi: `meshai diag`.
+
+## Avvio automatico e icona sul desktop
+
+```bash
+meshai install     # avvio automatico all'accesso + icona sul desktop
+meshai install --start
+meshai uninstall
+```
+
+Su Windows crea il task `MeshAI-hub` (o, se `schtasks` è bloccato dai criteri,
+una scorciatoia nella cartella Startup) e un'icona `.lnk` sul desktop con icona
+generata dall'app; MeshAI parte senza console. L'installer Windows seleziona di
+default entrambe le voci. Su Linux/macOS crea `meshai.desktop` / `MeshAI.command`.
+La release corrente (`0.2.5`) include `meshai release publish|list|unpublish` e
+`meshai update status|apply` per gli aggiornamenti automatici dei nodi in LAN.
+

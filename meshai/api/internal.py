@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from ..discovery import MdnsDiscovery
@@ -69,6 +70,42 @@ class SovereigntyRequest(BaseModel):
     sovereignty: Literal["open", "closed"]
 
 
+class NetworkScanRequest(BaseModel):
+    """Opzioni della scansione LAN (`POST /api/network/scan`)."""
+
+    cidrs: list[str] = Field(default_factory=list)
+    timeout_ms: int = Field(350, ge=50, le=5000)
+    concurrency: int = Field(128, ge=1, le=512)
+    icmp: bool = True
+    resolve_names: bool = True
+    max_hosts: int = Field(1024, ge=1, le=8192)
+
+
+class ReleasePublishRequest(BaseModel):
+    """Pubblicazione di una release sulla LAN (`POST /api/releases/publish`)."""
+
+    version: str
+    artifact_path: str
+    channel: Literal["stable", "patch"] = "stable"
+    notes: str = ""
+
+
+class AutoPairRequest(BaseModel):
+    """Collegamento automatico di un nodo locale rilevato (nessun codice)."""
+
+    host: str
+    port: int | None = None
+    node_id: str = ""
+
+
+class PairingSendRequest(BaseModel):
+    """Invio del codice a un nodo remoto raggiungibile (direzione hub -> nodo)."""
+
+    code: str
+    node_url: str
+    fingerprint: str = ""
+
+
 # ---------------------------------------------------------------------------
 # stato, onboarding, federazione
 # ---------------------------------------------------------------------------
@@ -113,24 +150,120 @@ async def federation_disabled(rest: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 @router.post("/pairing/code")
 async def pairing_code(request: Request) -> dict[str, Any]:
+    """Genera un codice per i collegamenti **remoti** (i nodi locali sono auto)."""
     services = _svc(request)
     view = services.pairing.generate_code()
     payload = view.model_dump()
-    if services.binds.get("control_host") == "127.0.0.1":
+    payload["pairing"] = services.pairing_summary()
+    if services.binds.get("control_host") in ("127.0.0.1", "::1"):
         payload["warning"] = (
             "il control plane e' in ascolto solo su loopback: nessun altro PC puo' "
             "accoppiarsi. Imposta network.control_host = 'lan' e riavvia MeshAI."
         )
+    elif services.pairing.control_host in ("0.0.0.0",):
+        payload["warning"] = (
+            "il control plane e' in ascolto su tutte le interfacce: per i nodi "
+            "remoti pubblica la GUI/control plane solo su VPN/TLS e usa il codice."
+        )
     return payload
+
+
+@router.get("/pairing")
+async def pairing_info(request: Request) -> dict[str, Any]:
+    """Riepilogo del modello di autenticazione (auto in locale, codice remoto)."""
+    services = _svc(request)
+    return {"pairing": services.pairing_summary()}
+
+
+@router.post("/pairing/send")
+async def pairing_send(
+    request: Request, payload: PairingSendRequest
+) -> dict[str, Any]:
+    """Manda il codice a un nodo **remoto** raggiungibile (hub -> nodo).
+
+    Serve al pannello quando il nodo non puo' essere avviato con `--code` e la
+    porta HTTP del nodo e' raggiungibile (LAN/tailnet). Il nodo chiama poi il
+    control plane dell'hub con il codice e resta `pending` fino all'approvazione.
+    """
+    import httpx
+
+    services = _svc(request)
+    node_url = str(payload.node_url or "").rstrip("/")
+    if not node_url.startswith(("http://", "https://")):
+        raise MeshError("E_VALIDATION", detail="node_url deve essere http(s)://...")
+    hub_url = f"http://{services.pairing.control_host}:{services.pairing.control_port}"
+    result: dict[str, Any] = {"ok": False, "hub_url": hub_url, "node_url": node_url}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{node_url}/node/pair",
+                json={
+                    "code": payload.code,
+                    "hub_url": hub_url,
+                    "fingerprint": payload.fingerprint,
+                },
+            )
+        result["status_code"] = response.status_code
+        try:
+            result["result"] = response.json() if response.content else {}
+        except ValueError:  # pragma: no cover
+            result["result"] = {}
+        result["ok"] = response.status_code < 400
+    except httpx.HTTPError as exc:
+        raise MeshError("E_NODE_OFFLINE", detail=f"{type(exc).__name__}: {exc}") from exc
+    services.db.add_event(
+        "pairing_code_sent",
+        {
+            "node_url": node_url,
+            "ok": result["ok"],
+            "status_code": result.get("status_code"),
+        },
+        actor="hub",
+    )
+    return result
+
+
+@router.post("/nodes/auto-pair")
+async def nodes_auto_pair(
+    request: Request, payload: AutoPairRequest
+) -> dict[str, Any]:
+    """Collega **senza codice** un nodo MeshAI locale rilevato (es. dalla LAN)."""
+    services = _svc(request)
+    return await services.auto_pair_node(
+        payload.host, payload.port, node_id=payload.node_id, source="api"
+    )
+
+
+@router.post("/nodes/auto-pair/available")
+async def nodes_auto_pair_available(request: Request) -> dict[str, Any]:
+    """Prova a collegare tutti i nodi locali visti dalla rete di disponibilita'."""
+    services = _svc(request)
+    results = await services.auto_pair_from_availability()
+    return {"attempted": len(results), "results": results}
 
 
 @router.get("/nodes")
 async def nodes(request: Request) -> dict[str, Any]:
     services = _svc(request)
+    items = services.registry.snapshot()
+    # SAS dei nodi in attesa: serve al proprietario per verificare a voce/canale
+    # separato che il nodo remoto sia davvero quello giusto prima di approvare.
+    for item in items:
+        if item.get("status") != "pending" or item.get("is_local"):
+            continue
+        try:
+            item["sas"] = services.pairing.node_sas(str(item["id"]))
+        except MeshError:  # pragma: no cover - PSK assente
+            item["sas"] = None
+        item["pairing_mode"] = "code"
+    for item in items:
+        if item.get("is_local"):
+            item["pairing_mode"] = "local"
     return {
-        "nodes": services.registry.snapshot(),
+        "nodes": items,
         "counts": services.registry.count_by_status(),
         "local_node_id": services.local_node_id,
+        "pairing": services.pairing_summary(),
     }
 
 
@@ -146,6 +279,87 @@ async def nodes_probe(request: Request) -> dict[str, Any]:
     services = _svc(request)
     results = await services.probe_nodes()
     return {"probed": results}
+
+
+@router.post("/network/scan")
+async def network_scan(
+    request: Request, payload: NetworkScanRequest | None = None
+) -> dict[str, Any]:
+    """Scansiona la LAN: host vivi, MeshAI attivo e latenza (ordinata)."""
+    services = _svc(request)
+    options = payload or NetworkScanRequest()
+    cidrs = [cidr for cidr in options.cidrs if str(cidr or "").strip()]
+    return await services.scan_network(
+        cidrs=cidrs or None,
+        timeout_ms=options.timeout_ms,
+        concurrency=options.concurrency,
+        icmp=options.icmp,
+        resolve_names=options.resolve_names,
+        max_hosts=options.max_hosts,
+    )
+
+
+@router.get("/availability")
+async def availability(request: Request) -> dict[str, Any]:
+    """Rete di disponibilita': self, peer uditi e nodi accoppiati con risorse."""
+    services = _svc(request)
+    return services.availability_view()
+
+
+# ---------------------------------------------------------------------------
+# release in LAN e aggiornamenti automatici
+# ---------------------------------------------------------------------------
+@router.get("/releases")
+async def releases_list(request: Request) -> dict[str, Any]:
+    """Storico release pubblicate, ultima disponibile e stato aggiornamenti."""
+    services = _svc(request)
+    return services.release_view()
+
+
+@router.post("/releases/publish")
+async def releases_publish(
+    request: Request, payload: ReleasePublishRequest
+) -> dict[str, Any]:
+    """Pubblica una release e la annuncia a tutti gli hub collegati in LAN."""
+    services = _svc(request)
+    manifest = services.publish_release(
+        payload.version,
+        payload.artifact_path,
+        channel=payload.channel,
+        notes=payload.notes,
+    )
+    announced = await services.broadcast_release()
+    message = (
+        f"Nuova release {manifest.get('version')} disponibile per tutti gli hub "
+        "collegati in rete locale"
+    )
+    return {
+        "ok": True,
+        "release": manifest,
+        "announced_to": announced,
+        "message": message,
+    }
+
+
+@router.get("/releases/artifact/{name}")
+async def release_artifact(request: Request, name: str) -> Response:
+    """Serve un artefatto pubblicato (solo GUI locale)."""
+    services = _svc(request)
+    path = services.releases.artifact_path(name)
+    if path is None:
+        raise MeshError("E_RELEASE_NOT_FOUND", detail=name)
+    return FileResponse(str(path), filename=path.name)  # type: ignore[return-value]
+
+
+@router.delete("/releases/{version}")
+async def release_unpublish(request: Request, version: str) -> dict[str, Any]:
+    """Ritira una release (l'artefatto resta su disco, non viene piu' annunciata)."""
+    services = _svc(request)
+    removed = services.releases.delete(version)
+    if not removed:
+        raise MeshError("E_RELEASE_NOT_FOUND", detail=version)
+    services.db.add_event("release_unpublished", {"version": version}, actor="updates")
+    return {"ok": True, "removed": version}
 
 
 @router.get("/nodes/{node_id}")

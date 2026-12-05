@@ -16,6 +16,7 @@ from .. import APP_NAME, __version__
 from ..errors import MeshError
 from ..logging_setup import get_logger
 from . import internal, openai
+from .. import update_center
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..hub import HubServices
@@ -28,12 +29,39 @@ def create_hub_app(services: "HubServices") -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         services.watchdog.start()
+        try:
+            await services.start_availability()
+        except Exception:  # pragma: no cover - la rete non deve impedire l'avvio
+            logger.exception("rete di disponibilita' non avviata")
+        try:
+            await services.start_failover()
+        except Exception:  # pragma: no cover - il failover non blocca l'avvio
+            logger.exception("sorveglianza del failover non avviata")
         probe_task = asyncio.create_task(_probe_loop(services), name="meshai-netprobe")
+        update_task = asyncio.create_task(update_center.auto_loop(services), name="meshai-platform-update")
+        # il keepalive dei peer arriva con la 0.2.9: se manca, l'hub parte lo stesso
+        keepalive = getattr(update_center, "peer_keepalive", None)
+        peers_task = (
+            asyncio.create_task(keepalive(services), name="meshai-peer-keepalive")
+            if keepalive is not None
+            else None
+        )
         logger.info("hub pronto", extra={"component": "api"})
         try:
             yield
         finally:
+            update_task.cancel()
+            if peers_task is not None:
+                peers_task.cancel()
             probe_task.cancel()
+            try:
+                await services.stop_failover()
+            except Exception:  # pragma: no cover - stop best effort
+                logger.debug("stop failover fallito", exc_info=True)
+            try:
+                await services.stop_availability()
+            except Exception:  # pragma: no cover - stop best effort
+                logger.debug("stop rete di disponibilita' fallito", exc_info=True)
             try:
                 await services.shutdown()
             except Exception:  # pragma: no cover - best effort
@@ -76,6 +104,7 @@ def create_hub_app(services: "HubServices") -> FastAPI:
     app.state.services = services
     app.include_router(openai.router)
     app.include_router(internal.router)
+    app.include_router(update_center.router)
 
     if (UI_DIR / "index.html").is_file():
         app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")

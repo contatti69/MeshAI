@@ -45,6 +45,25 @@ def test_zero_network_host_vietato():
         NetworkSection(node_host="0.0.0.0")
 
 
+def test_bind_generico_solo_con_optin():
+    # opt-in esplicito: control plane su tutte le interfacce (nodi remoti)
+    section = NetworkSection(control_host="0.0.0.0", allow_generic_bind=True)
+    assert section.control_host == "0.0.0.0"
+    # il nodo non puo' usare il bind generico nemmeno con opt-in
+    with pytest.raises(ValidationError):
+        NetworkSection(
+            node_host="0.0.0.0",
+            allow_generic_bind=True,
+        )
+    # la GUI resta sempre su loopback
+    with pytest.raises(ValidationError):
+        NetworkSection(
+            gui_host="0.0.0.0",
+            control_host="0.0.0.0",
+            allow_generic_bind=True,
+        )
+
+
 def test_porte_validati():
     for port in (0, 70000, -1):
         with pytest.raises(ValidationError):

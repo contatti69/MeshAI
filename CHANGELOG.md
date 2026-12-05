@@ -8,14 +8,215 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 > verificato** da ciò che è **pianificato**. Una voce nella sezione «Pianificato»
 > **non** è una funzione disponibile.
 >
-> Snapshot verificato il **2026-12-04**: nella package `meshai` sono presenti
-> **41 moduli** (dominio, hub, API `/v1` e `/api`, control plane, agente nodo,
-> CLI, motori, piattaforma), la GUI con **9 pagine**, la cartella `tests/` con
-> **157 test verdi**, `meshai/__main__.py`, `packaging/` e i workflow CI.
+> Snapshot verificato il **2026-12-05 (release 0.2.5)**: nella package `meshai`
+> sono presenti **46 moduli** (dominio, hub, API `/v1` e `/api`, control plane,
+> agente nodo, CLI, motori, piattaforma, rete locale, scansione LAN, rete di
+> disponibilità, release/aggiornamenti, scorciatoie desktop), la GUI con
+> **10 pagine**, la cartella `tests/` con **248 test verdi**, `meshai/__main__.py`,
+> `packaging/` e i workflow CI.
 > **Non** sono stati eseguiti: spike M2, build PyInstaller, matrice T1–T6,
 > federazione.
 
 ---
+
+## [0.2.10] — 2026-12-05
+
+**Barra statistiche compatta nella parte alta, totali globali e interfaccia più
+densa. Corregge la 0.2.9 (import mancante che impediva l'avvio dei nodi).**
+
+- **Totali globali della flotta** (`hub.py`, `cluster_totals`): `/api/status`
+  espone `totals` con RAM libera/totale, VRAM libera/totale, **media aritmetica
+  degli RTT** fra i nodi misurati, nodi online/totali, job attivi e modelli.
+  Sono somme sui soli nodi online con dati reali; i campi non misurati restano
+  `null` (niente numeri inventati).
+- **Barra statistica compatta** (`ui/index.html`, `ui/views.js`,
+  `ui/app.js`, `ui/app.css`): in alto, su ogni pagina, una fila di chip
+  `NODI · JOB · MODELLI · RAM · VRAM · LATENZA` con i totali globali (tooltip
+  esplicativo per ogni voce). Si adatta alla larghezza: su schermi stretti le
+  voci secondarie si nascondono e la barra si ritira.
+- **Interfaccia più compatta** (`ui/app.css`): spaziature, padding, tipografia,
+  tabelle, card, passi e barra laterale ridotti (~20-25% in meno di altezza
+  verticale) senza togliere contenuti.
+- **Correzione 0.2.9**: `hardware.py` allineato a `node_agent.py`
+  (`_manifest_network`), che nella 0.2.9 mancava e faceva uscire i nodi
+  all'avvio con `ImportError`.
+- **Distribuzione**: la 0.2.10 è pubblicata dall'hub del PC e installata su PC,
+  VM e box (`/opt/meshai` dentro il chroot via adb root), con i tre hub in
+  failover (PC `priority=200` attivo, VM 150, box 80 in riserva).
+- **Nota operativa**: una sola istanza per macchina può ricevere i beacon UDP
+  8792; dove girano hub e nodo insieme l'unità `meshai-node` parte **dopo**
+  `meshai-hub` (`After=meshai-hub.service`), altrimenti l'hub resta in solo
+  invio e non vede la LAN (elezione del ruolo senza peer).
+
+---
+
+## [0.2.9] — 2026-12-05
+
+**Failover fra hub: un hub attivo e uno di riserva nella stessa LAN.**
+
+- **`failover.py` (nuovo)**: elezione deterministica dell'hub attivo —
+  vince la `priority` più alta, a parità il `node_id` più piccolo. Nessun
+  consenso distribuito: ogni hub calcola la stessa classifica dagli annunci di
+  disponibilità. Isteresi: il primary cede il ruolo solo se un hub migliore è
+  vivo da `stable_s`; lo standby subentra se il primary sparisce da `absent_s`
+  (al primo avvio basta `startup_grace_s`, così una LAN con un solo hub è
+  operativa subito).
+- **Annuncio del ruolo** (`hub.py`): ogni hub pubblica `failover: {enabled,
+  priority, state, epoch, since_s}` nel proprio annuncio; `/api/status` espone
+  `failover` (ruolo, priorità, hub visti). Un hub di versione precedente, senza
+  blocco `failover`, vale `legacy_peer_priority` (default 200): resta l'hub
+  attivo finché è vivo.
+- **Subentro e adozione nodi** (`hub.py`): quando un hub diventa primary invita
+  subito i nodi visti in LAN a riportarsi su di sé (`auto_pair_from_availability`).
+- **Nodo che cambia hub** (`node_agent.py`): dopo `node_switch_s` di heartbeat
+  falliti il nodo cerca il miglior hub attivo (scoperta UDP + `failover.hub_urls`
+  via HTTP) e si autentica in automatico; quando torna un hub migliore ci
+  rientra (`switch_back`, mai con un job in corso). `/node/health` espone
+  `failover` (hub attuale/precedente, cambi, hub di riserva).
+- **Config `[failover]`** (`config.py`): `enabled`, `priority`, `absent_s`,
+  `stable_s`, `startup_grace_s`, `node_switch_s`, `switch_back`,
+  `legacy_peer_priority`, `hub_urls`.
+- **Correzioni emerse dal test live**: il nodo aspetta che lo standby sia
+  promosso prima di cercare un altro hub (`absent_s + ttl`), rileva la caduta
+  con timeout d'heartbeat breve (conto dall'inizio del tentativo) e si
+  riaccoppia da solo se l'hub storico non riconosce più la PSK ruotata
+  (`_recover_pairing`, `auto-local`).
+- **Test**: `tests/test_failover.py` (8 test, logica pura senza rete).
+
+---
+
+## [0.2.5] — 2026-12-05
+
+**Autenticazione automatica in locale, codice solo per il collegamento remoto.**
+
+- **Autenticazione automatica all'avvio** (`node_agent.py`, `pairing.py`,
+  `localnet.py`): un nodo MeshAI che parte senza codice usa l'hub già noto
+  (config/stato) oppure lo scopre con il beacon di disponibilità e si fa
+  autenticare **subito**, senza codice; se l'hub non è ancora acceso ritenta in
+  background finché non lo trova. L'hub a sua volta, appena la rete di
+  disponibilità rileva un nodo MeshAI della LAN non accoppiato, gli chiede di
+  collegarsi e lo registra `online` e **approvato** (nessun intervento manuale).
+  La GUI Home lo dichiara («Autenticazione automatica attiva») e la pagina Nodi
+  mostra la modalità di ciascun nodo.
+- **Il codice a 8 cifre resta solo per i collegamenti remoti** (web, Internet,
+  VPN): la nuova procedura distingue locale/remoto da loopback, stessa /24
+  dell'hub e `pairing.extra_local_cidrs`. Da fuori rete serve il codice
+  (TTL configurabile, monouso, tentativi limitati), la verifica dell'**impronta**
+  dell'hub, il confronto della **SAS** di 6 cifre e l'**approvazione esplicita**
+  del proprietario: un nodo remoto resta `pending` e non riceve job finché non
+  viene approvato. La SAS del nodo in attesa è mostrata nella pagina Nodi e nel
+  pannello «Collega nodo».
+- **Nuova sezione `[pairing]`** in `config.py`/`config.toml`: `auto_local`
+  (default `true`), `code_ttl_s` (300), `max_attempts` (5),
+  `require_approval_remote` (default `true`) e `extra_local_cidrs` (reti da
+  considerare locali per scelta esplicita).
+- **API**: `GET /api/pairing`, `POST /api/nodes/auto-pair`,
+  `POST /api/nodes/auto-pair/available`, `POST /api/pairing/send`;
+  `/api/status` espone il modello di pairing, `/api/nodes` la modalità e la SAS
+  dei nodi in attesa; il control plane `POST /cp/node/hello` accetta `auto: true`
+  **solo** da client locali (`E_PAIR_LOCAL_ONLY` altrove) e risponde
+  `E_PAIR_CODE_REQUIRED` a un remoto senza codice.
+- **CLI**: `meshai pair --hub <url>` senza codice prova l'autenticazione
+  automatica locale e spiega cosa fare per il remoto; `meshai node` stampa
+  l'esito dell'autenticazione automatica all'avvio. `meshai status` mostra la
+  modalità di accoppiamento.
+- **Rifinitura di auth e verifica** (trovata durante la verifica live): il beacon
+  può arrivare da un'interfaccia **virtuale** (Hyper-V/WSL), quindi l'hub ora usa
+  l'indirizzo che il nodo dichiara in `network.private_ip` e accetta il peer se
+  **almeno uno** tra sorgente e annunciato è locale; prima l'auto-auth dal beacon
+  veniva scartata e il nodo restava non accoppiato. Inoltre un nodo **revocato**
+  non viene più riattivato dall'autenticazione automatica (nuovo errore
+  `E_PAIR_REVOKED`, evento `node_auto_pair_denied`): serve un nuovo codice del
+  proprietario, che riporta il nodo in `pending` e richiede una **nuova
+  approvazione**. Sul lato nodo, se l'hub revoca il pairing la PSK viene
+  dimenticata e l'errore reale è mostrato (niente heartbeat eterno verso un hub
+  che lo rifiuta); l'invio del codice al nodo include l'impronta dell'hub
+  (anti-MITM).
+- **Diagnostica e CLI**: `MESHAI_LOG_LEVEL=DEBUG` per la diagnosi di
+  pairing/scoperta (log del motivo per cui un peer non viene auto-accoppiato); la
+  CLI riporta il **dettaglio** del server negli errori (es. release non più
+  recente), non solo il messaggio generico del codice.
+- **GUI**: pannello «Collega nodo» a due procedure (locale automatica con
+  scansione/in rete, remota con codice, QR, impronta e SAS), testi Home/Nodi
+  aggiornati in italiano e inglese.
+- **Test**: **248 verdi** (164 unit, 59 integrazione, 21 sicurezza, 4 e2e), tra
+  cui auto-auth locale immediata, auto-pair con sorgente da interfaccia virtuale,
+  rifiuto dell'auto-auth da remoto, nodo revocato non riattivabile in automatico
+  e dimenticanza della PSK revocata.
+- **Verifiche live 0.2.5**: nodo nuovo autenticato in **1,2 s** senza codice;
+  revoca verificata sul nodo reale; GUI via CDP **22/22** controlli PASS con il
+  controllo T4e ora indipendente dalla versione del TVBox; smoke E2E reale verde.
+  Evidenze in `docs/evidence/` (`auto_auth_2026-12-05.txt`,
+  `cdp_ui_check_2026-12-05.txt`, `pytest_2026-12-05.txt`,
+  `smoke_local_2026-12-05.txt`).
+- Nota: la 0.2.4 è stata una build interna per il nodo TVBox, **non pubblicata**
+  sull'hub; la release pubblicata dopo la 0.2.3 è questa 0.2.5.
+
+## [0.2.3] — 2026-12-05
+
+- **Copia locale della release sempre sul PC**: ogni release pubblicata viene
+  copiata in `<data>/release-copies/<versione>/` con artefatto, `release.json` e
+  `SHA256SUMS.txt`, più `release-copies/latest/` sempre allineata all'ultima
+  release. `ReleaseStore.sync_copies()` rigenera le copie all'avvio dell'hub, così
+  il PC ha sempre il pacchetto a disposizione per reinstallazioni e ridistribuzione
+  in LAN. Vista/CLI espongono `copies_dir` e `pc_copies`.
+- Corretto l'allineamento di `latest/`: la sincronizzazione scriveva le versioni
+  in ordine e lasciava in `latest/` la release più vecchia.
+- **Nome del nodo nella barra superiore** della GUI (`#node-name`, es.
+  «nodo locale: hub (DESKTOP-…»), aggiornato ad ogni poll.
+- Chiusura automatica del ciclo di aggiornamento dopo il riavvio: con
+  `status=installed` e versione in esecuzione uguale a quella installata, lo
+  stato diventa `applied` e `restart_required` torna `false`.
+- Test: **219 verdi** (147 unit, 50 integrazione, 18 sicurezza, 4 e2e).
+
+## [0.2.2] — 2026-12-05
+
+- **ID univoci degli hub nella rete di disponibilità**: ogni hub usava
+  `local-hub` e si scambiava per sé stesso, quindi due hub della stessa LAN non si
+  vedevano; ora l'id è `local-hub-<hostname>` e l'annuncio release arriva anche
+  tra hub diversi.
+- Verifica reale **PC ↔ TVBox**: il TVBox è stato aggiornato da 0.1.2 a 0.2.x via
+  ADB/chroot, poi il suo nodo ha ricevuto la release dal suo hub e l'ha messa in
+  staging automaticamente (`updates.mode=stage`), applicata con
+  `meshai update apply` e attivata con il riavvio dei servizi.
+- Verifica UI via **CDP** estesa a 22 controlli PASS (aggiunto nome nodo in barra
+  superiore e release annunciata).
+
+## [0.2.1] — 2026-12-05
+
+**Release in LAN con aggiornamento automatico dei nodi.**
+
+- `meshai/updates.py`: archivio delle release pubblicate dall'hub (`<data>/releases`
+  + manifest JSON con **sha256** e dimensione), confronto versioni semantiche,
+  `update_notice` per i nodi, download con verifica sha256, staging, applicazione
+  wheel via `pip --no-index` e `restart_required`; `unpublish`.
+- Annuncio a **tutti gli hub collegati in rete locale**: la release corrente
+  viaggia nel beacon della rete di disponibilità (campo `release`); subito dopo
+  la pubblicazione l'hub invia il beacon aggiornato e registra l'evento.
+- Nuovi endpoint: `GET /api/releases`, `POST /api/releases/publish`,
+  `GET /api/releases/artifact/<nome>`, `DELETE /api/releases/<versione>`;
+  sul control plane LAN `GET /cp/releases` e `/cp/releases/artifact/<nome>`.
+- Heartbeat hub→nodo con campo `update` (versione corrente, ultima, canale,
+  note, sha256 e URL LAN dell'artefatto): il nodo scarica e verifica da solo
+  (`updates.mode = stage`, default) o installa (`install`); lo stato è esposto
+  in `/node/health`, `/node/update` e `meshai update status|apply`.
+- Config `[updates]`: `mode`, `check_on_heartbeat`, `require_sha256`,
+  `restart_when_idle`. Un artefatto non verificato non viene mai applicato.
+- GUI: avviso «Nuova release X disponibile» in Home e tag versione/release nella
+  rete di disponibilità; CLI `meshai release publish|list|unpublish`.
+- **Rete di disponibilità**: `meshai/availability.py` con beacon UDP (porta 8792,
+  intervallo 5 s, TTL 20 s), tabella peer, seed dopo la scansione LAN via
+  `/node/availability` e `/cp/availability`, aggiornamenti ai nodi via heartbeat;
+  pagina Rete con sezione dedicata (peer, nodi, risorse, visto N s fa).
+- **Installazione**: `meshai/platform/shortcuts.py` con icona `.ico` generata,
+  scorciatoia desktop (`.lnk`/`.desktop`/`.command`) e fallback Startup su
+  Windows; `meshai install|uninstall`; l'installer Windows crea icona desktop e
+  avvio automatico dell'hub **di default**; avvio senza console con
+  `pythonw`/Task Scheduler o cartella Startup.
+- Verifica UI via **CDP** (`scripts/cdp_ui_check.mjs`): 21 controlli PASS su hub,
+  nodi (PC + tvbox), scansione, disponibilità, collegamento diretto PC→tvbox e
+  annuncio release; transcript e screenshot in `docs/evidence/`.
+- Test: **215 verdi** (143 unit, 50 integrazione, 18 sicurezza, 4 e2e).
 
 ## [Non rilasciato]
 
@@ -23,24 +224,24 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 
 **Fondamenta e avvio**
 
-- `pyproject.toml`: package `meshai` `0.1.0`, `requires-python >= 3.11`, licenza
+- `pyproject.toml`: package `meshai` `0.2.5`, `requires-python >= 3.11`, licenza
   MIT, dipendenze (`fastapi>=0.110,<0.116`, `uvicorn`, `httpx`, `pydantic>=2`,
   `psutil`, `cryptography`, `qrcode`), extra `discovery` (`zeroconf`) e `dev`
   (`pytest`, `pytest-asyncio`, `build`, `pyinstaller`, `playwright`), entry point
   `meshai = "meshai.cli.main:main"`, configurazione pytest (`asyncio_mode`,
   `testpaths`, marker `slow`).
-- `meshai/__init__.py`: `__version__ = "0.1.0"`, `PROTOCOL_VERSION = 1`,
+- `meshai/__init__.py`: `__version__ = "0.2.5"`, `PROTOCOL_VERSION = 1`,
   `APP_NAME`, `APP_ID`.
 - `meshai/__main__.py`: `python -m meshai start|node|version|…` funziona dai
   sorgenti, senza installare il comando.
-- `meshai/errors.py`: **35 codici `E_*`** con testo italiano e inglese, rimedio
+- `meshai/errors.py`: **43 codici `E_*`** con testo italiano e inglese, rimedio
   copiabile per lingua, `http_status`, `retryable`; `MeshError` serializzabile
   nello stile OpenAI.
 - `meshai/paths.py`: percorsi per Windows/Linux/macOS (config, dati, modelli,
   log, cache, report, engine, DB, segreti, stato nodo), override `MESHAI_HOME`,
   `MESHAI_CONFIG`, `MESHAI_MODELS`, scritture atomiche con permessi `0600`.
 - `meshai/config.py`: schema TOML validato (`app`, `network`, `engine`,
-  `storage`, `sharing`, `federation`), default, backup `config.bak-<ts>`,
+  `storage`, `sharing`, `pairing`, `federation`), default, backup `config.bak-<ts>`,
   `reset_config`, migrazione, validatori che vietano `0.0.0.0` e impongono la GUI
   su loopback.
 - `meshai/models.py`: schemi pydantic v2 per manifest del nodo, hardware,
@@ -54,9 +255,12 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
   idempotenti, eventi, retention.
 - `meshai/secrets.py`: chiave locale `data/secret.key` (`0600`) e cifratura
   Fernet delle PSK nel DB; `new_psk()` a 32 byte.
-- `meshai/pairing.py`: codice di 8 cifre (TTL 300 s, massimo 5 tentativi), QR
-  SVG `meshai://pair?…`, PSK per coppia salvata cifrata, SAS di 6 cifre,
-  approvazione, revoca, autenticazione con confronto a tempo costante.
+- `meshai/pairing.py`: **autenticazione automatica in locale** senza codice
+  (nodo approvato subito), codice di 8 cifre + QR solo per il **remoto**
+  (TTL 300 s, massimo 5 tentativi), PSK per coppia salvata cifrata, SAS di 6
+  cifre, approvazione, revoca non aggirabile, autenticazione con confronto a
+  tempo costante; `meshai/localnet.py` decide locale/remoto (loopback, /24,
+  `pairing.extra_local_cidrs`).
 - `meshai/logging_setup.py`: log JSON lines con redazione di token e segreti.
 - Test di sicurezza (18): auth nodo 401, pairing errato e limite tentativi,
   heartbeat di nodo revocato, control plane autenticato, GUI solo loopback,
@@ -85,6 +289,25 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
   speedup solo con baseline misurata, report JSON/Markdown/CSV.
 - `meshai/watchdog.py`: heartbeat scaduto, degrado, cleanup.
 
+**Scansione della rete locale**
+
+- `meshai/lanscan.py`: scansione **solo locale** della sottorete privata
+  principale (o dei CIDR indicati); sonde TCP concorrenti sulle porte MeshAI
+  (`node_port`, `control_port`) per misurare la latenza e riconoscere gli host
+  dagli endpoint pubblici `/node/health` e `/cp/health`; `ping` ICMP di sistema
+  solo per gli host senza evidenza TCP; MAC dalla tabella ARP e nome host best
+  effort; **ordinamento per velocità decrescente** (latenza crescente, host non
+  raggiungibili in fondo). Nessun traffico fuori dalla LAN, proxy di ambiente
+  ignorati, misure mai inventate (`null` se non leggibili).
+- `HubServices.scan_network`: arricchisce gli host con `known_node` (manifest
+  CPU/GPU/RAM dei nodi già accoppiati) e registra l'evento `network_scan`.
+- `POST /api/network/scan`: validazione dei parametri (`cidrs`, `timeout_ms`,
+  `concurrency`, `icmp`, `resolve_names`, `max_hosts`), errori `E_VALIDATION`.
+- GUI: nuova pagina **Rete** (10ª) con riepilogo, reti scansionate e tabella
+  ordinata per velocità (latenza, barra di velocità, MeshAI hub/nodo, hardware,
+  stato; toggle per gli host non raggiungibili), i18n it/en.
+- CLI: `meshai scan [--cidr …] [--all] [--no-icmp] [--json]`.
+
 **Modelli e motori**
 
 - `meshai/gguf.py` (parser dei metadati GGUF, niente valori inventati),
@@ -108,11 +331,14 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 - `meshai/hub.py`: costruzione di DB, registry, `PairingManager`, `ModelStore`,
   `JobManager`, `MetricsCollector`, watchdog; bind, impostazioni, diagnosi.
 - `meshai/api/`: `/v1` (models, chat/completions SSE, completions, embeddings,
-  health), `/api` (status, onboarding, federation, pairing, nodes, models, plan,
-  jobs, bench, metrics, diag, events, reports, settings, logs, system), `/cp`.
+  health), `/api` (status, onboarding, federation, pairing, nodes, network/scan,
+  availability, releases, models, plan, jobs, bench, metrics, diag, events,
+  reports, settings, logs, system), `/cp` (health, pairing, heartbeat,
+  availability, releases).
 - `meshai/cli/main.py`: comandi `version`, `start`, `node`, `pair`, `status`,
-  `models`, `plan`, `chat`, `jobs`, `bench`, `diag`, `service`.
-- `meshai/ui/`: 9 pagine (Home, Nodi, Modelli, Chat, Job, Misure, Impostazioni,
+  `models`, `plan`, `chat`, `jobs`, `bench`, `diag`, `scan`, `release`,
+  `update`, `install`, `uninstall`, `service`.
+- `meshai/ui/`: 10 pagine (Home, Nodi, Rete, Modelli, Chat, Job, Misure, Impostazioni,
   Diagnosi, Federazione), i18n `it.json`/`en.json`, tema chiaro/scuro, nessuna
   risorsa esterna. Verificata in browser headless (Microsoft Edge) con screenshot
   in `docs/evidence/`: `home.png`, `nodes.png`, `jobs.png`, `metrics.png`,
@@ -120,14 +346,15 @@ versioning è [Semantic Versioning](https://semver.org/lang/it/).
 
 **Test ed evidenze**
 
-- `tests/` presente e verde: **157 test** con
-  `.venv\Scripts\python.exe -m pytest tests -q` → `157 passed`
-  (Windows, Python 3.13.2, motore mock). Ripartizione: **101 unit**, **34
-  integrazione**, **18 sicurezza**, **4 e2e**.
+- `tests/` presente e verde: **248 test** con
+  `.venv\Scripts\python.exe -m pytest tests -q` → `248 passed`
+  (Windows, Python 3.13.2, motore mock). Ripartizione: **164 unit**, **58
+  integrazione**, **21 sicurezza**, **4 e2e**.
 - E2E reale: `scripts/smoke_local.py` avvia due processi MeshAI veri (hub + nodo,
-  home temporanee, porte 18788/18789/18790), esegue pairing con codice a 8 cifre
-  e SAS, approvazione, heartbeat, job con modello demo, chat non-stream e SSE,
-  stop, report, eventi, diagnosi e controllo dei processi orfani → `SMOKE OK`.
+  home temporanee, porte 18788/18789/18790), verifica l'**autenticazione
+  automatica locale senza codice** (nodo `auto-local`, già approvato, SAS
+  mostrata), heartbeat, job con modello demo, chat non-stream e SSE, stop,
+  report, eventi, diagnosi e controllo dei processi orfani → `SMOKE OK`.
 - Verifiche UI automatiche: JSON i18n valido, sintassi JS con `node --check`,
   accessibilità minima (`lang`, skip-link, `aria-live`, focus visibile,
   `prefers-reduced-motion`).
@@ -183,7 +410,7 @@ AppImage, DMG) è stato prodotto: la versione non è pubblicata.
 | **M4** — Backend llama.cpp, job single + PP (MVP) | adapter, launcher, `rpc-server`, planner, job `prepare→running`, chat streaming, `/v1`, monitor | **Completata lato codice e test** (mock e nodi finti): planner, jobs, `engine/*` (incluso `mock`), `/v1`, `/api/jobs*`, `/api/bench`, CLI `chat\|jobs\|bench`, GUI Chat/Job. **Non verificata su hardware reale** |
 | **M5** — Resilienza, watchdog, degrado | heartbeat/lease, timeout, OOM/hang, retry/riduzione/single-node, riconciliazione, cleanup | **Completata lato codice e test di integrazione**: `watchdog.py`, riconciliazione e degrado in `jobs.py`, `sweep` in `registry.py`, 8 test di resilienza. **Mancano** `scheduler.py` (quote/priorità) |
 | **M6** — Misure, bench, storico, export | metriche complete, baseline vs distribuito, `bench`, storico, export CSV/JSON, report | **Completata lato codice e test**: `metrics.py`, `report.py` (JSON/MD/CSV), API `/api/metrics`, `/api/bench`, CLI `bench`, pagina Misure; speedup solo con baseline |
-| **M7** — UI completa, i18n, accessibilità | tutte le pagine §10.1, flusso guidato, errori con rimedio, it/en, tray, impostazioni | **Completata la UI (9 pagine) e i18n it/en**, verificata in browser headless con screenshot. **Tray non implementato** |
+| **M7** — UI completa, i18n, accessibilità | tutte le pagine §10.1, flusso guidato, errori con rimedio, it/en, tray, impostazioni | **Completata la UI (10 pagine) e i18n it/en**, verificata in browser headless con screenshot. **Tray non implementato** |
 | **M8** — Servizi, pacchetti 3 OS, aggiornamento | installer, servizi di sistema, engine pack, check aggiornamenti, `release_check`, CI matrix | **Parziale**: `platform/services.py`, `engine/packs.py`, CLI `service`, `packaging/` completo (PyInstaller, Inno Setup, portable, Linux, macOS), `scripts/` e workflow. **Nessuna build eseguita**, nessun pacchetto firmato |
 | **M9** — v1 opzionale | TP/replica, quote/priorità, TLS, hardening, docs complete, release firmata | **Parziale (solo documentazione)**: documentazione aggiornata e allineata allo stato reale; TP/replica, quote/priorità, TLS e tray **non implementati** |
 

@@ -6,7 +6,7 @@ nessun contatto con Internet, nessuna telemetria, nessun account.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.10"
 #: Versione del protocollo di controllo hub<->nodo (cap. 8 del prompt di progetto).
 PROTOCOL_VERSION = 1
 #: Nome visibile del prodotto.

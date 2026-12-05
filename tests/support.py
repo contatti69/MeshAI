@@ -274,3 +274,44 @@ class FakeNodeClient:
         cls.calls.clear()
         cls.fail_prepare = False
         cls.prepared.clear()
+
+
+# ---------------------------------------------------------------------------
+# server HTTP minimale per i test di scansione rete
+# ---------------------------------------------------------------------------
+async def start_json_server(host: str, port: int, routes: dict[str, Any]):
+    """Avvia un server HTTP/1.1 minimale che risponde JSON sulle `routes`.
+
+    Usato dai test di `lanscan`: simula `/node/health` e `/cp/health` di un
+    MeshAI in rete locale. Ritorna il `asyncio.AbstractServer`; chi lo usa deve
+    chiamare `close()` e `await wait_closed()`.
+    """
+    import asyncio
+
+    async def handle(reader, writer) -> None:  # noqa: ANN001
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, ConnectionError):
+            writer.close()
+            return
+        first_line = request.split(b"\r\n", 1)[0].decode("latin-1")
+        parts = first_line.split(" ")
+        path = parts[1].split("?")[0] if len(parts) > 1 else "/"
+        payload = routes.get(path)
+        try:
+            if payload is None:
+                writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            else:
+                body = json.dumps(payload).encode()
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+                    b"Connection: close\r\n\r\n" + body
+                )
+            await writer.drain()
+        except (ConnectionError, OSError):  # pragma: no cover - client andato via
+            pass
+        finally:
+            writer.close()
+
+    return await asyncio.start_server(handle, host, int(port))

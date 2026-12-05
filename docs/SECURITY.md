@@ -7,10 +7,11 @@ segnalazione sono in [`../SECURITY.md`](../SECURITY.md).
 **Ambito**: Parte I — Core LAN, modalità `lan` (default). La federazione
 (Parte II) non è implementata e non è descritta qui come funzionalità attiva.
 **Stato**: aggiornato allo stato reale. La **Parte I è completa lato codice e
-test**: pairing (`pairing.py`: codice effimero, PSK, SAS, approvazione, revoca),
+test**: pairing (`pairing.py`: **auto-auth locale**, codice effimero per il
+remoto, PSK, SAS, approvazione, revoca; `localnet.py`: scelta locale/remoto),
 cifratura delle PSK a riposo (`secrets.py`, Fernet), percorsi con scritture
 atomiche, codici di errore, server HTTP di hub e nodo, API `/v1` e `/api`, data
-plane orchestrato e **18 test di sicurezza verdi**. **Non** sono stati eseguiti:
+plane orchestrato e **21 test di sicurezza verdi**. **Non** sono stati eseguiti:
 spike M2, `rpc-server` con binari reali, TLS, revisione indipendente. Restano
 aperti i punti elencati al §7.
 
@@ -23,8 +24,9 @@ aperti i punti elencati al §7.
 | Utente del PC | piena | può avviare/fermare tutto, leggere DB e log, cancellare i dati |
 | Hub | piena (è il coordinatore) | vede metadati dei job e detiene le misure |
 | Nodo accoppiato **e approvato** | alta | riceve stage, esegue calcolo, riporta misure |
+| Nodo MeshAI sulla stessa /24 dell'hub (auto-auth) | alta, per scelta RT6 | viene autenticato senza codice all'avvio; si disattiva con `pairing.auto_local = false` |
 | Nodo **pending** | nessuna | non riceve lavoro; solo handshake |
-| Altri host della LAN | nessuna | nessun servizio raggiungibile senza PSK valida |
+| Altri host della LAN | nessuna | collegamento solo con codice a 8 cifre + approvazione |
 | Internet | nessuna | in modalità `lan` l'app non apre porte e non contatta servizi |
 | Rete locale | **semi-fidata** | può essere sniffata: il data plane è in chiaro (rischio residuo §4) |
 
@@ -36,7 +38,10 @@ Assunzioni esplicite:
    i prompt: fuori perimetro);
 3. i modelli e gli engine pack provengono dalle fonti dichiarate e sono
    verificati con `sha256`;
-4. l'utente ha titolo per usare l'hardware su cui installa MeshAI.
+4. l'utente ha titolo per usare l'hardware su cui installa MeshAI;
+5. la LAN è considerata **fidata** (RT6): l'auto-auth accetta i nodi MeshAI della
+   stessa /24 senza codice. Chi non si fida della rete usa
+   `control_host = "loopback"` o disattiva `pairing.auto_local`.
 
 ## 2. Superficie di attacco
 
@@ -65,6 +70,16 @@ sicurezza:
   hub contraffatto sulla LAN);
 - revoca immediata con invalidazione della PSK;
 - nel DB i codici sono solo come `code_hash` (`pair_codes`), mai in chiaro.
+
+**Autenticazione automatica locale (0.2.5).** Un nodo MeshAI che parte senza
+codice viene autenticato subito se il collegamento arriva da loopback, dalla
+stessa /24 dell'hub o da una rete in `pairing.extra_local_cidrs`: riceve una PSK
+propria, è registrato `online` e approvato, ed è revocabile come gli altri. Il
+codice resta **solo** per il remoto (Internet/VPN/altra LAN), dove servono
+impronta, SAS e approvazione. La revoca è definitiva per l'auto-auth: un nodo
+revocato non torna online da solo (`E_PAIR_REVOKED`), un nuovo codice lo riporta
+in `pending` e richiede una nuova approvazione. L'auto-auth si disattiva con
+`pairing.auto_local = false` (il codice torna necessario ovunque).
 
 Cosa il pairing **non** fa:
 
@@ -102,7 +117,7 @@ rete sono collegati dispositivi non propri (IoT, ospiti, vicini).
 
 | # | Minaccia | Mitigazione implementata | Codice/errore | Stato |
 |---|---|---|---|---|
-| 1 | Nodo non autorizzato in LAN | codice effimero + PSK + approvazione + try limit + scadenza | `E_PAIR_INVALID`, `E_PAIR_EXPIRED`, `E_PAIR_ATTEMPTS`, `E_NODE_NOT_APPROVED` | **fatto e testato** (M1) |
+| 1 | Nodo non autorizzato in LAN | auto-auth **solo** da loopback/LAN (RT6); dal remoto codice effimero + PSK + approvazione + try limit + scadenza + SAS | `E_PAIR_LOCAL_ONLY`, `E_PAIR_CODE_REQUIRED`, `E_PAIR_INVALID`, `E_PAIR_EXPIRED`, `E_PAIR_ATTEMPTS`, `E_NODE_NOT_APPROVED` | **fatto e testato** (M1 + 0.2.5) |
 | 2 | Sniffing/alterazione del control plane | PSK su ogni richiesta con confronto a tempo costante; **HMAC non implementato**; TLS opzionale in v1 | `E_AUTH` | **parziale** (M1; TLS/M9) |
 | 3 | `rpc-server` senza auth | bind privato, firewall, avviso UI, tunnel fuori LAN, policy dichiarata | `E_RPC_POLICY` | **codice pronto, non eseguito con binari reali** (M2/M4) |
 | 4 | Prompt/PII che finiscono sui nodi | i nodi non loggano prompt; log solo metriche; privacy del job `local`/`lan`/`any` | — | **fatto e testato** (M4/M5) |
@@ -115,6 +130,7 @@ rete sono collegati dispositivi non propri (IoT, ospiti, vicini).
 | 11 | Path traversal nei nomi dei modelli | validazione dei nomi e confinamento nella cartella modelli | `E_VALIDATION` | **fatto e testato** (M3) |
 | 12 | Payload enorme / JSON malevolo | JSON malformato rifiutato; **limite di dimensione non implementato** | `E_VALIDATION` | **parziale** (M1) |
 | 13 | Revoca durante un job | revoca e heartbeat testati; revoca a job attivo non provata end-to-end | `E_NODE_LOST`, `E_JOB_STATE` | **parziale** (M5) |
+| 14 | Nodo revocato che si riautentica da solo | l'auto-auth rifiuta i revocati (`E_PAIR_REVOKED`, evento `node_auto_pair_denied`); il nuovo codice richiede approvazione; il nodo dimentica la PSK revocata | `E_PAIR_REVOKED` | **fatto e testato** (0.2.5) |
 
 ## 6. Privacy
 
@@ -135,7 +151,7 @@ rete sono collegati dispositivi non propri (IoT, ospiti, vicini).
 
 ## 7. Test di sicurezza: stato reale (spec §13.4)
 
-I **18 test** di `tests/security/test_security.py` sono verdi. Rispetto alla
+I **21 test** di `tests/security/test_security.py` sono verdi. Rispetto alla
 lista della specifica:
 
 1. pairing con codice errato, scaduto, troppi tentativi — **coperto**;
@@ -154,7 +170,10 @@ lista della specifica:
    richiede binari reali;
 8. assenza di segreti nei log — **coperto** (redazione);
 9. config con bind pubblico rifiutata — **coperto**;
-10. `E_FEDERATION_DISABLED` — **coperto**.
+10. `E_FEDERATION_DISABLED` — **coperto**;
+11. auto-auth locale accettata, auto-auth remota rifiutata (`E_PAIR_LOCAL_ONLY`),
+    auto-auth disattivabile (`E_PAIR_CODE_REQUIRED`), revoca non aggirabile
+    (`E_PAIR_REVOKED`) e nodo che dimentica la PSK revocata — **coperto**.
 
 I punti 4, 6, 7 restano aperti. Finché non sono chiusi e non c'è una revisione
 indipendente, la versione non è «hardened».

@@ -364,6 +364,11 @@ class PairingCodeView(BaseModel):
     qr_svg: str | None = None
     control_host: str = "127.0.0.1"
     control_port: int = 8789
+    #: il codice serve **solo** ai collegamenti remoti (non alla LAN)
+    scope: str = "remote"
+    #: in locale l'hub autentica da solo i nodi MeshAI (nessun codice)
+    auto_local: bool = True
+    message: str = ""
 
 
 class PairingResult(BaseModel):
@@ -373,3 +378,11 @@ class PairingResult(BaseModel):
     hub_name: str = ""
     protocol: int = 1
     hub_url: str = ""
+    #: impronta del control plane dell'hub: il nodo la verifica (anti-MITM)
+    fingerprint: str = ""
+    #: "auto-local" (locale, senza codice) oppure "code" (remoto, con codice)
+    mode: str = "code"
+    status: str = "pending"
+    auto: bool = False
+    approved: bool = False
+    message: str = ""

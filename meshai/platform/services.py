@@ -25,11 +25,24 @@ def exec_command(role: str) -> list[str]:
     if getattr(sys, "frozen", False):  # pragma: no cover - build packaged
         binary = "node" if role == "node" else "hub"
         return [sys.executable, binary] if role == "hub" else [sys.executable]
-    return [sys.executable, "-m", "meshai", role]
+    python = sys.executable
+    if is_windows():
+        # senza console: l'avvio automatico non deve aprire una finestra
+        windowless = Path(python).with_name("pythonw.exe")
+        if windowless.exists():
+            python = str(windowless)
+    if role == "node":
+        return [python, "-m", "meshai", "node"]
+    return [python, "-m", "meshai", "start", "--no-browser"]
 
 
 def _quoted(command: list[str]) -> str:
     return " ".join(shlex.quote(part) for part in command)
+
+
+def _windows_command_line(command: list[str]) -> str:
+    """Command line per `schtasks /TR` (virgolette corrette sui percorsi con spazi)."""
+    return subprocess.list2cmdline([str(part) for part in command])
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +136,7 @@ def windows_task_create_command(role: str, command: list[str]) -> list[str]:
         "/SC",
         "ONLOGON",
         "/TR",
-        _quoted(command),
+        _windows_command_line(command),
         "/RL",
         "LIMITED",
         "/F",
@@ -143,7 +156,27 @@ def install(role: str) -> dict[str, Any]:
     command = exec_command(role)
     if is_windows():
         args = windows_task_create_command(role, command)
-    elif is_macos():
+        result = run_command(args, timeout=40)
+        payload: dict[str, Any] = {
+            "ok": result.ok,
+            "role": role,
+            "mode": "task-scheduler",
+            "task": windows_task_name(role),
+            "command": _windows_command_line(command),
+            "stdout": result.stdout.strip()[:500],
+            "stderr": result.stderr.strip()[:500],
+        }
+        if not result.ok:
+            # Task Scheduler bloccato (criteri aziendali, permessi): si usa la
+            # cartella Startup del profilo, stesso effetto "parte all'accesso".
+            from . import shortcuts
+
+            fallback = shortcuts.install_startup_shortcut(role=role)
+            payload["fallback"] = fallback
+            payload["ok"] = bool(fallback.get("ok"))
+            payload["mode"] = "startup-folder"
+        return payload
+    if is_macos():
         path = launchd_plist_path(role)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render_launchd_plist(role, command), encoding="utf-8")
@@ -158,6 +191,7 @@ def install(role: str) -> dict[str, Any]:
     return {
         "ok": result.ok,
         "role": role,
+        "mode": "systemd" if not (is_windows() or is_macos()) else "launchd",
         "command": _quoted(command),
         "stdout": result.stdout.strip()[:500],
         "stderr": result.stderr.strip()[:500],
@@ -167,7 +201,17 @@ def install(role: str) -> dict[str, Any]:
 def uninstall(role: str) -> dict[str, Any]:
     if is_windows():
         args = windows_task_delete_command(role)
-    elif is_macos():
+        result = run_command(args, timeout=40)
+        from . import shortcuts
+
+        removed_startup = shortcuts.remove_startup_shortcut(role=role)
+        return {
+            "ok": True,
+            "role": role,
+            "task_removed": result.ok,
+            "startup_removed": removed_startup.get("removed") or [],
+        }
+    if is_macos():
         path = launchd_plist_path(role)
         args = ["launchctl", "unload", "-w", str(path)] if path.exists() else ["true"]
     else:
@@ -181,7 +225,17 @@ def uninstall(role: str) -> dict[str, Any]:
 def status(role: str) -> dict[str, Any]:
     if is_windows():
         result = run_command(["schtasks", "/Query", "/TN", windows_task_name(role)], timeout=15)
-        return {"ok": result.ok, "role": role, "installed": result.ok, "detail": (result.stdout or result.stderr).strip()[:400]}
+        from . import shortcuts
+
+        startup = shortcuts.startup_dir() / f"{shortcuts.SHORTCUT_NAME}-{role}.lnk"
+        return {
+            "ok": result.ok or startup.is_file(),
+            "role": role,
+            "installed": result.ok or startup.is_file(),
+            "mode": "task-scheduler" if result.ok else ("startup-folder" if startup.is_file() else None),
+            "detail": (result.stdout or result.stderr).strip()[:400],
+            "startup_shortcut": str(startup) if startup.is_file() else None,
+        }
     if is_macos():
         path = launchd_plist_path(role)
         return {"ok": True, "role": role, "installed": path.exists(), "unit": str(path)}
