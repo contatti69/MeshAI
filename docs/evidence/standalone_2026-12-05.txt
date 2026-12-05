@@ -43,7 +43,8 @@ installare Python o dipendenze.
    canale LAN resta la wheel (auto installante).
 
 Limiti dichiarati
-- Avvio a freddo dell'eseguibile one-file: ~5 s (estrazione in %TEMP%); a caldo ~3 s.
+- Primo avvio in assoluto: ~15 s (scansione antivirus del file nuovo); avvii
+  successivi: ~3-4 s (estrazione one-file in %TEMP%).
 - La finestra console e' voluta nella variante manuale: mostra i log e chiuderla
   ferma MeshAI. L'installer della variante auto installante resta senza console.
 - Il nodo si avvia con lo stesso file: MeshAI.exe node --hub http://IP:8789

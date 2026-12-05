@@ -51,7 +51,8 @@ single-node.**
   `MeshAI 0.4.0 (protocollo 1)`; hub avviato da `dist/MeshAI.exe start` su una
   home isolata → GUI servita (`GET /` 200, `app.js` 200), `/api/status`
   `role=hub`, engine pack `b12977-win-x64-vulkan` installato e attivo, nessun
-  processo orfano. Avvio a freddo ~5 s (estrazione one-file), a caldo ~3 s.
+  processo orfano. Primo avvio in assoluto ~15 s (scansione antivirus del file
+  nuovo), avvii successivi ~3-4 s (estrazione one-file in %TEMP%).
 - **Rilascio a due artefatti nella stessa release** (`updates.py`, `hub.py`,
   `api/internal.py`, `cli/main.py`): il manifest della release registra anche la
   variante manuale (`manual_name`, `manual_sha256`, `manual_size_bytes`,

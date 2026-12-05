@@ -136,8 +136,8 @@ Note della variante manuale:
 
 - I modelli GGUF e l'engine pack **non** sono nell'eseguibile: si scaricano al
   primo avvio con verifica `sha256` (come per ogni variante).
-- Il primo avvio è più lento (~5 s) perché il file si estrae in `%TEMP%`; i
-  successivi ~3 s.
+- Il primo avvio in assoluto può richiedere ~15 s (scansione antivirus del file
+  nuovo); gli avvii successivi ~3-4 s perché il file si estrae in `%TEMP%`.
 - La finestra console è voluta: mostra log e stato. Per un avvio silenzioso e
   l'integrazione con Start Menu usa la variante auto installante.
 - Disinstallazione: elimina l'eseguibile; i dati restano nei percorsi del punto 4.
