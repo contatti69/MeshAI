@@ -102,18 +102,49 @@ if ($Clean) {
     }
 }
 
-Write-Host "==> verifica toolchain Python"
-& $pyExe @pyPrefix -c "import PyInstaller, sys; print('PyInstaller', PyInstaller.__version__, '| Python', sys.version.split()[0])"
-if ($LASTEXITCODE -ne 0) {
-    throw 'PyInstaller non disponibile: pip install -e ".[dev]"'
+function Invoke-Native {
+    # Esegue un comando esterno senza trasformare lo stderr in errore terminante.
+    # PyInstaller scrive avvisi su stderr (es. "Hidden import tzdata not found"):
+    # con $ErrorActionPreference = 'Stop' e lo stderr rediretto (CI, log su file)
+    # PowerShell li convertirebbe in errori e la build fallirebbe anche con exit
+    # code 0. Conta solo l'exit code del processo.
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [string]$Label = ''
+    )
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $FilePath @Arguments 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                Write-Host ("{0}" -f $_) -ForegroundColor DarkYellow
+            }
+            else {
+                Write-Host ("{0}" -f $_)
+            }
+        }
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) {
+        if ($Label) { throw "comando fallito (exit ${code}): $Label" }
+        throw "comando fallito (exit ${code}): $FilePath"
+    }
 }
+
+Write-Host "==> verifica toolchain Python"
+Invoke-Native -FilePath $pyExe -Arguments ($pyPrefix + @(
+    '-c', "import PyInstaller, sys; print('PyInstaller', PyInstaller.__version__, '| Python', sys.version.split()[0])"
+)) -Label 'verifica PyInstaller (pip install -e ".[dev]")'
 
 if (-not $SkipCheck) {
     Write-Host '==> release_check.py'
-    & $pyExe @pyPrefix (Join-Path $RepoRoot 'scripts\release_check.py')
-    if ($LASTEXITCODE -ne 0) {
-        throw 'release_check.py ha trovato problemi: build blocata (usa -SkipCheck per ignorare)'
-    }
+    Invoke-Native -FilePath $pyExe -Arguments ($pyPrefix + @(
+        (Join-Path $RepoRoot 'scripts\release_check.py')
+    )) -Label 'release_check.py (usa -SkipCheck per ignorare)'
 }
 
 function Invoke-Spec {
@@ -123,8 +154,9 @@ function Invoke-Spec {
     )
     if (-not (Test-Path -LiteralPath $Spec)) { throw "Spec non trovato: $Spec" }
     Write-Host "==> PyInstaller: $Label"
-    & $pyExe @pyPrefix -m PyInstaller --clean --noconfirm --log-level INFO $Spec
-    if ($LASTEXITCODE -ne 0) { throw "build fallita: $Label" }
+    Invoke-Native -FilePath $pyExe -Arguments ($pyPrefix + @(
+        '-m', 'PyInstaller', '--clean', '--noconfirm', '--log-level', 'INFO', $Spec
+    )) -Label "PyInstaller $Label"
 }
 
 $specDir = Join-Path $RepoRoot 'packaging\pyinstaller'
